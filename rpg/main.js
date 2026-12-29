@@ -609,7 +609,7 @@ function draw(dt, mix, real) {
   hero.position.set(at.x, at.y, at.z);
   const facing = mode === 'talk' && npcNear(world);
   hero.rotation.y = turn(hero.rotation.y, facing ? Math.atan2(facing.x - at.x, facing.z - at.z) : P.face, 1 - Math.exp(-(facing ? real * 0.5 : dt || 1) * 18));
-  hero.userData.update(P, playing ? t : now, real);
+  hero.userData.update(mode === 'talk' ? { ...P, vx: 0, vz: 0 } : P, playing ? t : now, real);   // im Gespräch bleibt er stehen, auch wenn er angerannt kam
 
   const gy = groundBelow(world, at.x, at.y, at.z), show = gy !== null && at.y - gy > 0.15;
   landing.visible = landingRing.visible = show;

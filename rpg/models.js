@@ -100,7 +100,7 @@ function limb(parent, x, y, z, l1, l2, r1, r2, color) {
   part(b, new THREE.CapsuleGeometry(r2, l2, 4, 12).translate(0, -l2 / 2, 0), color);
   const end = group(b, 0, -l2, 0);
   // Winkel wie im Original: von der Senkrechten, positiv = nach vorn, beide absolut
-  return { end, pose(a1, a2) { a.rotation.x = -a1; b.rotation.x = a1 - a2; } };
+  return { top: a, end, pose(a1, a2) { a.rotation.x = -a1; b.rotation.x = a1 - a2; } };
 }
 
 // glow > 0: leuchtet selbst, etwa Bildschirme, sonst nimmt das Bild Licht an
@@ -170,18 +170,44 @@ function hair(head, r, color, cut) {
   return part(head, g, color, 0, 0, 0, 'silk');
 }
 
+// Schritt eines Beins, ph 0 bis 1: Ferse setzt vorn auf, Fuß rollt ab, stößt hinten ab und schwingt nach vorn.
+// Solange der Fuß steht, wandert er gleichmäßig nach hinten, sonst sähe es nach Rutschen aus.
+const THIGH = 0.25, SHIN = 0.22, HIP = 0.56, ANKLE = HIP - THIGH - SHIN, WAIST = 0.62;
+function stride(ph, run) {
+  const stand = 0.52 - run * 0.3, reach = 0.2 + run * 0.1;
+  if (ph < stand) {
+    const q = ph / stand, off = ramp(0.55, 1, q);
+    const heel = 1 - ramp(0, 0.25, q);
+    return { z: reach * (1 - 2 * q), y: off * 0.14 + heel * 0.03, tilt: heel * 0.3 - off * 0.75 };
+  }
+  const q = (ph - stand) / (1 - stand), v = -0.9 * reach, q2 = q * q, q3 = q2 * q;
+  return {
+    z: -reach + (3 * q2 - 2 * q3) * 2 * reach + (q3 - 2 * q2 + q) * v + (q3 - q2) * v,
+    y: 0.14 * (1 - ramp(0, 0.4, q)) + 0.03 * ramp(0.6, 1, q) + Math.sin(Math.PI * q ** 0.75) * (0.09 + run * 0.24),
+    tilt: -0.75 + 1.05 * ramp(0.1, 0.85, q) - Math.sin(Math.PI * Math.min(1, q * 1.6)) * run * 0.45,
+  };
+}
+// Winkel von Oberschenkel und Unterschenkel, damit der Knöchel z vor und h unter der Hüfte ist. Das Knie zeigt nach vorn.
+function legTo(z, h) {
+  const d = Math.min(THIGH + SHIN - 0.001, Math.max(0.12, Math.hypot(z, h))), to = Math.atan2(z, h);
+  return [to + Math.acos((THIGH ** 2 + d * d - SHIN ** 2) / (2 * THIGH * d)), to - Math.acos((SHIN ** 2 + d * d - THIGH ** 2) / (2 * SHIN * d))];
+}
+
 export function makeHero() {
-  const root = new THREE.Group();
+  const root = new THREE.Group(), body = group(root, 0, 0, 0), hips = group(body, 0, 0, 0);
+  // Der Oberkörper kippt und dreht sich um die Taille, seine Teile behalten ihre Höhe über dem Boden
+  const waist = group(body, 0, WAIST, 0), chest = group(waist, 0, -WAIST, 0);
   const legs = [-1, 1].map(s => {
-    const l = limb(root, s * 0.15, 0.56, 0, 0.25, 0.22, 0.105, 0.09, '#4338ca');
+    const l = limb(hips, s * 0.15, HIP, 0, THIGH, SHIN, 0.105, 0.09, '#4338ca');
     part(l.end, new THREE.CylinderGeometry(0.122, 0.112, 0.16, 24), '#f1efff', 0, 0.06);
     part(l.end, new THREE.TorusGeometry(0.12, 0.016, 8, 24).rotateX(Math.PI / 2), C.gold, 0, 0.14, 0, 'gold');
     part(l.end, sphere(0.13, 1, 0.62, 1.5), '#f1efff', 0, -0.03, 0.07);
     part(l.end, sphere(0.132, 1.02, 0.22, 1.52), '#8c86c9', 0, -0.075, 0.07);
+    l.sky = [0, 0, 0];
     return l;
   });
   const arms = [-1, 1].map(s => {
-    const a = limb(root, s * 0.43, 1.28, 0, 0.24, 0.22, 0.09, 0.08, '#4338ca');
+    const a = limb(chest, s * 0.43, 1.28, 0, 0.24, 0.22, 0.09, 0.08, '#4338ca');
     part(a.end, new THREE.CylinderGeometry(0.105, 0.09, 0.09, 24), '#f1efff', 0, 0.03);
     part(a.end, sphere(0.115), '#ffffff', 0, -0.05);
     part(a.end, sphere(0.05), '#ffffff', -s * 0.09, -0.03, 0.05);   // Daumen
@@ -189,20 +215,21 @@ export function makeHero() {
   });
 
   const v = (r, y) => new THREE.Vector2(r, y);
-  part(root, new THREE.LatheGeometry([v(0, 0.5), v(0.25, 0.51), v(0.29, 0.62), v(0.32, 0.8), v(0.38, 1.05), v(0.42, 1.24), v(0.38, 1.38), v(0.24, 1.47), v(0, 1.5)], 44).scale(1, 1, 0.66), C.indigo);
-  part(root, new THREE.CylinderGeometry(0.3, 0.24, 0.16, 24).scale(1, 1, 0.72), '#5b21b6', 0, 0.54);
-  part(root, new THREE.CylinderGeometry(0.31, 0.31, 0.1, 24).scale(1, 1, 0.72), C.indigoLL, 0, 0.66);
-  part(root, new THREE.BoxGeometry(0.19, 0.15, 0.06), C.gold, 0, 0.66, 0.23, 'gold');
-  part(root, new THREE.TorusGeometry(0.2, 0.016, 10, 44), C.gold, 0, 1.12, 0.274, 'gold');
-  part(root, new THREE.CylinderGeometry(0.2, 0.2, 0.1, 44).rotateX(Math.PI / 2), C.indigo, 0, 1.12, 0.225);
+  part(chest, new THREE.LatheGeometry([v(0, 0.5), v(0.25, 0.51), v(0.29, 0.62), v(0.32, 0.8), v(0.38, 1.05), v(0.42, 1.24), v(0.38, 1.38), v(0.24, 1.47), v(0, 1.5)], 44).scale(1, 1, 0.66), C.indigo);
+  part(hips, new THREE.CylinderGeometry(0.29, 0.24, 0.14, 32).scale(1, 1, 0.72), '#5b21b6', 0, 0.53);
+  part(hips, sphere(0.285, 1, 0.42, 0.72), '#5b21b6', 0, 0.6);                          // schließt die Taille, wenn er sich vorbeugt
+  part(chest, new THREE.CylinderGeometry(0.31, 0.31, 0.1, 24).scale(1, 1, 0.72), C.indigoLL, 0, 0.66);
+  part(chest, new THREE.BoxGeometry(0.19, 0.15, 0.06), C.gold, 0, 0.66, 0.23, 'gold');
+  part(chest, new THREE.TorusGeometry(0.2, 0.016, 10, 44), C.gold, 0, 1.12, 0.274, 'gold');
+  part(chest, new THREE.CylinderGeometry(0.2, 0.2, 0.1, 44).rotateX(Math.PI / 2), C.indigo, 0, 1.12, 0.225);
   // Kragen des Umhangs mit goldenen Knöpfen
-  part(root, new THREE.TorusGeometry(0.27, 0.06, 12, 40).rotateX(Math.PI / 2).scale(1.05, 1, 0.8), C.violet, 0, 1.425, -0.02).rotation.x = 0.12;
-  for (const s of [-1, 1]) part(root, sphere(0.05, 1, 1, 0.6), C.gold, s * 0.2, 1.39, 0.2, 'gold');
+  part(chest, new THREE.TorusGeometry(0.27, 0.06, 12, 40).rotateX(Math.PI / 2).scale(1.05, 1, 0.8), C.violet, 0, 1.425, -0.02).rotation.x = 0.12;
+  for (const s of [-1, 1]) part(chest, sphere(0.05, 1, 1, 0.6), C.gold, s * 0.2, 1.39, 0.2, 'gold');
   const logo = emblem(0.2);
   logo.position.set(0, 1.12, 0.279);
-  root.add(logo);
+  chest.add(logo);
 
-  const head = group(root, 0, 1.76, 0);
+  const head = group(chest, 0, 1.76, 0);
   part(head, sphere(0.34), C.skin);
   part(head, sphere(0.045, 1, 0.9, 1), '#eab58c', 0, -0.05, 0.335);                    // Nase
   for (const s of [-1, 1]) part(head, sphere(0.075, 0.55, 1, 0.8), C.skin, s * 0.345, -0.085, -0.01);
@@ -221,40 +248,76 @@ export function makeHero() {
   smile.position.set(0, -0.12, 0.31); smile.rotation.set(0.35, 0, Math.PI * 1.15);
   head.add(smile);
 
-  const capeGeo = new THREE.PlaneGeometry(1, 1, 24, 20);
-  const cape = new THREE.Mesh(capeGeo, new THREE.MeshStandardMaterial({ color: '#7c3aed', roughness: 0.42, side: THREE.DoubleSide }));
-  cape.position.set(0, 1.4, -0.31);
+  // Umhang: 24 Spalten, 22 Reihen. Die oberste Reihe steckt im Kragen.
+  const COLS = 24, ROWS = 22, capeGeo = new THREE.PlaneGeometry(1, 1, COLS, ROWS), p = capeGeo.attributes.position;
+  const cape = new THREE.Mesh(capeGeo, new THREE.MeshStandardMaterial({ color: C.violet, roughness: 0.42, side: THREE.DoubleSide }));
   cape.castShadow = true;
   cape.frustumCulled = false;
-  root.add(cape);
-  const rest = capeGeo.attributes.position.array.slice();
-
-  let blink = 3;
-  root.userData.update = (P, t, dt) => {
-    const speed = Math.min(1, Math.hypot(P.vx, P.vz) / 8.4), air = !P.onGround, moving = speed > 0.08 && !air;
-    legs.forEach((l, i) => {
-      if (air) l.pose(...(i ? [0.6, 0.1] : [-0.3, -0.7]));
-      else if (!moving) l.pose(0, 0);
-      else {
-        const ph = P.run + i * Math.PI, th = Math.sin(ph) * 0.75;
-        l.pose(th, th - Math.max(0, Math.cos(ph)) * 1.1);
+  chest.add(cape);
+  function drape(t, wind, lift, sway, beat) {
+    let down = 0, back = 0;
+    for (let j = 0, i = 0; j <= ROWS; j++) {
+      const k = j / ROWS;
+      if (j) {   // Reihe für Reihe gleich langer Stoff, nur sein Winkel zum Lot ändert sich
+        const wave = Math.sin(t * (3 + wind * 7) - k * 5) * (0.03 + wind * 0.2) * k + beat * wind * 0.12 * k;
+        const angle = Math.max(-0.02, 0.05 + wind * 0.72 * ramp(0, 0.45, k) + lift * 1.5 * ramp(0.05, 0.7, k) + wave);
+        down += Math.cos(angle) * 1.1 / ROWS; back += Math.sin(angle) * 1.1 / ROWS;
       }
-    });
-    const sw = moving ? Math.sin(P.run) * 0.85 : 0;
-    arms.forEach((a, i) => {
-      if (i === 0 && P.shootT > 0) a.pose(1.45, 1.6);
-      else if (air) a.pose(i ? 0.9 : -0.6, i ? 1.6 : -0.1);
-      else a.pose((i ? -sw : sw) + 0.05, (i ? -sw : sw) + 0.45);
-    });
-    // Umhang: weht mit dem Tempo nach hinten, im Fall nach oben
-    const p = capeGeo.attributes.position, back = 0.12 + speed * 0.75, up = air ? Math.max(-0.3, Math.min(0.9, -P.vy * 0.04)) : 0;
-    for (let i = 0; i < p.count; i++) {
-      const k = 0.5 - rest[i * 3 + 1], wave = Math.sin(t * 9 - k * 4 + rest[i * 3] * 2) * (0.03 + speed * 0.06) * k;
-      const u = rest[i * 3], fold = Math.cos(u * 21) * 0.035 * k + (0.25 - u * u) * 0.12 * (1 - k * 0.6);   // Falten, oben um den Rücken gelegt
-      p.setXYZ(i, u * (0.66 + k * 0.4), -k * (1.12 - speed * 0.25) + k * k * up, -(k * back + wave + fold) + 0.02 - Math.abs(up) * k * 0.3);
+      const over = ramp(0, 0.16, k), half = 1.45 - ramp(0, 0.24, k) * 0.6, rx = 0.285 + over * 0.13 + k * 0.1, rz = 0.215 + over * 0.105;
+      for (let c = 0; c <= COLS; c++, i++) {
+        const u = c / COLS * 2 - 1, a = u * half, fold = Math.cos(u * 11) * 0.028 * ramp(0.1, 1, k);
+        p.setXYZ(i, -Math.sin(a) * rx + sway * k * k, 1.425 + Math.cos(a) * 0.026 - down, -0.02 - Math.cos(a) * rz - back * (1 - 0.12 * u * u) - fold);
+      }
     }
     p.needsUpdate = true;
     capeGeo.computeVertexNormals();
+  }
+
+  // Weiche Übergänge: Anteil Laufen, Luft, Wurf, dazu Tempo und Kurvenlage
+  let blink = 3, phase = 0, lastRun = 0, move = 0, fly = 0, toss = 0, pace = 0, turned = 0, facing = 0, lift = 0;
+  const mix = (a, b, k) => a + (b - a) * k;
+  root.userData.update = (P, t, dt) => {
+    const speed = Math.min(1, Math.hypot(P.vx, P.vz) / 8.4), air = !P.onGround, ease = k => 1 - Math.exp(-dt * k);
+    move += ((speed > 0.06 ? 1 : 0) - move) * ease(16);
+    fly += ((air ? 1 : 0) - fly) * ease(18);
+    toss += ((P.shootT > 0 ? 1 : 0) - toss) * ease(P.shootT > 0 ? 45 : 14);
+    pace += (speed - pace) * ease(9);
+    const spin = turn(0, root.rotation.y - facing, 1);
+    facing = root.rotation.y;
+    if (dt) turned += (Math.max(-1, Math.min(1, spin / dt / 9)) - turned) * ease(8);
+    lift += ((air ? Math.max(-0.25, Math.min(1, -P.vy / 20)) : 0) - lift) * ease(10);
+    phase += Math.max(0, P.run - lastRun) * mix(2.4, 1, pace) / (Math.PI * 2);   // langsam macht er kürzere Schritte
+    lastRun = P.run;
+
+    const run = ramp(0.25, 0.9, pace), beat = Math.cos((phase * 2 - mix(0.52, 0.22, run)) * Math.PI * 2);   // 1, wenn das Gewicht auf einem Bein liegt
+    const swing = Math.cos(phase * Math.PI * 2), rise = mix(0.012, -0.035, run) * beat, ground = move * (1 - fly), breath = Math.sin(t * 2);
+    const drop = (0.012 + run * 0.03) * ground;
+    body.position.set(Math.sin((phase - 0.13) * Math.PI * 2) * -0.022 * ground, rise * ground - drop, 0);
+    hips.rotation.set(0, -swing * mix(0.16, 0.24, run) * ground, Math.sin(phase * Math.PI * 2) * 0.05 * ground);
+    const lean = mix(mix(0, mix(0.05, 0.24, run), move), P.vy > 0 ? 0.12 : -0.04, fly), twist = swing * mix(0.13, 0.24, run) * ground + toss * 0.45;
+    waist.rotation.set(lean - rise * 0.8 * ground, twist, -turned * 0.2 * move - Math.sin(phase * Math.PI * 2) * 0.03 * ground);
+    // Der Kopf gleicht aus und schaut geradeaus
+    head.rotation.set(-lean * 0.75 + rise * ground - fly * lift * 0.2, -twist * 0.85 + turned * 0.25 * move, turned * 0.12 * move);
+    head.position.y = 1.76 + breath * 0.006 * (1 - ground);
+
+    legs.forEach((l, i) => {
+      const g = stride((phase + i * 0.5) % 1, run), hip = HIP + body.position.y;
+      const w = legTo(g.z * move, hip - (ANKLE + g.y * move)), up = i ? [1.25, -0.35, -0.35] : [-0.15, -0.95, -0.7], fall = i ? [0.55, -0.25, -0.25] : [0.1, -0.5, -0.35];
+      const f = P.vy > 0 ? up : fall, sky = [0, 1, 2].map(n => l.sky[n] += (f[n] - l.sky[n]) * ease(12));
+      const thigh = mix(w[0], sky[0], fly), shin = mix(w[1], sky[1], fly);
+      l.pose(thigh, shin);
+      l.end.rotation.x = shin - mix(g.tilt * move, sky[2], fly);
+    });
+    arms.forEach((a, i) => {
+      const s = i ? 1 : -1, k = (i ? swing : -swing) * ground, idle = breath * 0.025;
+      let upper = mix(0.04 + idle, k * mix(0.5, 0.95, run) - run * 0.12, move), fore = mix(0.24 + idle, upper + mix(0.45, 1.5, run) + k * 0.3, move), out = mix(0.09, 0.13, move);
+      const high = P.vy > 0 ? (i ? [2.3, 2.7, 0.3] : [-0.7, 0.2, 0.35]) : [0.9, 1.7, 1.15];
+      upper = mix(upper, high[0], fly); fore = mix(fore, high[1], fly); out = mix(out, high[2], fly);
+      if (!i) { upper = mix(upper, 1.5, toss); fore = mix(fore, 1.6, toss); out = mix(out, 0.02, toss); }
+      a.pose(upper, fore);
+      a.top.rotation.z = s * out;
+    });
+    drape(t, pace, lift, turned * 0.22 + Math.sin(phase * Math.PI * 2) * 0.03 * ground, beat * ground);
     blink -= dt;
     if (blink < -0.12) blink = 2 + Math.random() * 3;
     for (const l of lids) l.scale.y = blink < 0 ? 0.15 : 1;
