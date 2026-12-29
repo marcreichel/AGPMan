@@ -11,13 +11,20 @@ export const T = {
   cap: 100, capRegen: 2.5, shotCost: 10, shotCD: 0.18, shotLife: 0.9, shotSpeed: 18.4, shotGrav: 7.2,
   aimCone: Math.PI / 6, aimRange: 15, aimTurn: 6,      // Zielhilfe: Kegel je Seite, Reichweite, Kurven in rad/s
   magnet: 3, magnetRange: 1.8,                         // Zug zum Gegner unter AGPMan in m/s, Umkreis
+  sight: 12, paperMax: 10.4, paperTime: 0.95, paperGrav: 22.4,   // Mängelzettel: Höchsttempo waagrecht, Flugzeit bis zum Ziel
+  bossHp: 30, bossJump: 28.8, bossWait: 2.6, bossWaitHalf: 1.9, bossGlow: 0.6, bossCounter: 0.35, fireGrav: 36,
+  coffee: 45, coffeeWait: 7,
 };
 export const STEP = 1 / 120;
 const EPS = 1e-6;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const KINDS = {
-  bug: { r: 0.56, h: 0.8, xp: 100, text: 'Gefixt!' },
-  vuln: { r: 0.56, h: 1.04, xp: 120, text: 'Gepatcht!' },
+  bug: { r: 0.56, h: 0.8, hp: 1, sp: 1.8, xp: 100, text: 'Gefixt!' },
+  vuln: { r: 0.56, h: 1.04, hp: 1, sp: 1, xp: 120, text: 'Gepatcht!' },
+  incident: { r: 0.48, h: 1.04, hp: 1, sp: 3.5, xp: 150, text: 'Gelöst!' },
+  finding: { r: 0.52, h: 1.52, hp: 2, sp: 1.36, xp: 250, text: 'Behoben!' },
+  checklist: { r: 0.6, h: 1.44, hp: 3, sp: 0, xp: 150, text: 'Erledigt!' },
+  boss: { r: 1.28, h: 2.4, hp: 0, sp: 2.4, xp: 2000, text: 'Major Incident besiegt!' },
 };
 
 const box = (kind, x0, x1, y0, y1, z0, z1) => ({ kind, x0, x1, y0, y1, z0, z1 });
@@ -39,16 +46,39 @@ function testRoom() {
       box('plat', 2, 5.5, 3, 3.6, -3, 0),
     ],
     enemies: [
-      ['bug', -4, 6], ['bug', 5, 3], ['bug', 13, 4], ['bug', -8, 11], ['bug', -6, -16], ['bug', 10, -16],
+      ['bug', -4, 6], ['bug', 5, 3], ['bug', -8, 11], ['bug', 10, -16],
       ['vuln', 0, 0, 2.2], ['vuln', -14, 9, 2.6], ['vuln', 0, -10, 2],
+      ['incident', 11, -3], ['incident', -8, -16], ['finding', 15, 1], ['finding', 0, -17],
+      ['checklist', -7, 3], ['checklist', 15, 7], ['checklist', -16, -5],
     ],
+    coffee: [[7, 1.4, 7], [-12.8, 3.6, 0.2], [3.8, 3.6, -1.5]],
   };
 }
 
-export function createWorld(rnd = Math.random) {
-  const w = { rnd, room: testRoom(), enemies: [], shots: [], events: [], xp: 0, time: 0, waveT: 0, P: null };
-  reset(w);
+// Arena für den Major Incident, Plattformen in der Höhe des Originals
+function bossRoom() {
+  return {
+    start: { x: 0, z: 11 },
+    solids: [
+      box('ground', -15, 15, -8, 0, -15, 15),
+      box('wall', -16, -15, -8, 7, -16, 16), box('wall', 15, 16, -8, 7, -16, 16),
+      box('wall', -15, 15, -8, 7, -16, -15), box('wall', -15, 15, -8, 7, 15, 16),
+      box('plat', -10.5, -6.5, 3.1, 3.76, -2, 2), box('plat', 6.5, 10.5, 3.1, 3.76, -2, 2),
+    ],
+    enemies: [['boss', 0, -7]],
+    coffee: [[-8.5, 3.76, 0], [8.5, 3.76, 0]],
+  };
+}
+const ROOMS = { test: testRoom, boss: bossRoom };
+
+export function createWorld(rnd = Math.random, room = 'test') {
+  const w = { rnd, events: [], xp: 0, time: 0 };
+  enterRoom(w, room);
   return w;
+}
+export function enterRoom(w, name) {
+  w.room = ROOMS[name]();
+  reset(w);
 }
 
 // Anfang und nach verlorenen Schilden: alles frisch, XP bleiben
@@ -57,15 +87,26 @@ function reset(w) {
   w.P = { x: s.x, y: 0, z: s.z, r: 0.42, h: 1.76, vx: 0, vy: 0, vz: 0, face: Math.PI, onGround: true, moving: false,
           coyote: 0, jumpBuf: 0, inv: 0, lives: T.lives, cap: T.cap, combo: 0, shootCD: 0, shootT: 0,
           sx: 1, sy: 1, run: 0, safe: { x: s.x, y: 0, z: s.z } };
-  w.shots = [];
+  w.shots = [];    // Haken
+  w.eshots = [];   // Mängelzettel und Feuerbälle
+  w.items = [];
+  w.done = false;
+  w.coffeeT = 0;   // der erste Kaffee steht sofort da
   spawn(w);
+  w.boss = w.enemies.find(e => e.kind === 'boss') || null;
+  w.introT = w.boss ? 2.6 : 0;
+  if (w.boss) emit(w, 'alarm', w.boss);
 }
 function spawn(w) {
-  w.enemies = w.room.enemies.map(([kind, x, z, y = 0]) => ({
-    kind, x, y, z, x0: x, y0: y, z0: z, r: KINDS[kind].r, h: KINDS[kind].h, vx: 0, vy: 0, vz: 0,
-    dir: w.rnd() * Math.PI * 2, t: w.rnd() * 6, sp: kind === 'bug' ? 1.8 : 1 + w.rnd() * 0.5,
-    onGround: false, alive: true, deadT: 0, stomped: false,
-  }));
+  w.enemies = w.room.enemies.map(([kind, x, z, y = 0]) => {
+    const k = KINDS[kind], hp = k.hp || T.bossHp;
+    return {
+      kind, x, y, z, x0: x, y0: y, z0: z, r: k.r, h: k.h, hp, maxHp: hp, vx: 0, vy: 0, vz: 0,
+      dir: w.rnd() * Math.PI * 2, t: w.rnd() * 6, sp: k.sp + (kind === 'vuln' ? w.rnd() * 0.5 : 0),
+      hopT: 0.6 + w.rnd(), throwT: 1.2 + w.rnd() * 1.5, pauseT: 0, jumpT: 2.2,
+      hitT: 0, inv: 0, grace: 0, onGround: false, hitWall: false, alive: true, deadT: 0, stomped: false,
+    };
+  });
   w.waveT = 0;
 }
 
@@ -140,13 +181,34 @@ function defeat(w) {
 }
 
 function kill(w, e, stomped) {
+  const boss = e.kind === 'boss';
   e.alive = false;
-  e.deadT = 0.45;
+  e.deadT = e.deadMax = boss ? 1.4 : 0.45;
   e.stomped = stomped;
   let xp = KINDS[e.kind].xp;
-  if (stomped) xp *= ++w.P.combo;
+  if (stomped && !boss) xp *= w.P.combo;
   w.xp += xp;
-  emit(w, stomped ? 'stomp' : 'zap', e, { kind: e.kind, text: KINDS[e.kind].text + ' +' + xp + (stomped && w.P.combo > 1 ? '  ×' + w.P.combo : '') });
+  emit(w, boss ? 'bossDown' : stomped ? 'stomp' : 'zap', e,
+    { kind: e.kind, text: KINDS[e.kind].text + ' +' + xp + (stomped && !boss && w.P.combo > 1 ? '  ×' + w.P.combo : '') });
+  if (boss) {
+    w.eshots = [];
+    w.items.push({ kind: 'testat', x: 0, y: 0, z: 0, h: 2.4, t: 0 });
+  }
+}
+
+// Erst wenn alle Lebenspunkte weg sind, ist der Gegner erledigt
+function damage(w, e, n, stomped) {
+  if (stomped) w.P.combo++;
+  e.hp -= n;
+  if (e.hp <= 0) { kill(w, e, stomped); return; }
+  e.hitT = 0.25;
+  if (e.kind === 'checklist') { w.xp += 25; emit(w, 'tick', e, { text: '+25' }); }
+  else emit(w, 'hit', e, { text: e.kind === 'finding' ? 'Nachbesserung!' : undefined });
+  if (e.kind === 'boss' && stomped) {
+    // Nach einem Tritt glüht er kurz und springt hoch: wer über ihm bleibt, verbrennt sich
+    e.inv = T.bossGlow;
+    e.jumpT = Math.min(e.jumpT, T.bossCounter);
+  }
 }
 
 // Nächster Gegner im Kegel vor AGPMan, den er auch sehen kann
@@ -212,7 +274,8 @@ function updatePlayer(w, inp, dt) {
     P.sx = 0.75; P.sy = 1.3;
     emit(w, 'jump', { x: P.x, y: P.y, z: P.z, h: 0 });
   }
-  if (!inp.jump && P.vy > T.shortHop) P.vy = T.shortHop;   // kurzer Tipp = kleiner Sprung
+  if (P.vy <= 0) P.launched = false;
+  if (!inp.jump && !P.launched && P.vy > T.shortHop) P.vy = T.shortHop;   // kurzer Tipp = kleiner Sprung
   P.vy = Math.max(P.vy - T.grav * dt, -T.maxFall);
 
   // Landehilfe: im Fall sanft zum Gegner darunter ziehen, außer man steuert von ihm weg
@@ -221,7 +284,7 @@ function updatePlayer(w, inp, dt) {
     let near = T.magnetRange;
     for (const e of w.enemies) {
       const dx = e.x - P.x, dz = e.z - P.z, d = Math.hypot(dx, dz);
-      if (!e.alive || d >= near || d < EPS || P.y < e.y + e.h * 0.5 || (P.moving && dx * inp.x + dz * inp.z < 0)) continue;
+      if (!e.alive || e.inv > 0 || d >= near || d < EPS || P.y < e.y + e.h * 0.5 || (P.moving && dx * inp.x + dz * inp.z < 0)) continue;
       near = d;
       const pull = Math.min(T.magnet * dt, d) / d;
       mx = dx * pull; mz = dz * pull;
@@ -277,49 +340,154 @@ function updateShots(w, dt) {
     let hit = w.room.solids.some(b => overlap(s, b));
     if (!hit) {
       const e = w.enemies.find(o => o.alive && touch(s, o));
-      if (e) { kill(w, e, false); hit = true; }
+      if (e) { damage(w, e, 1, false); hit = true; }
+    }
+    if (!hit) {
+      // Mängelzettel lassen sich abfangen, Feuerbälle nicht
+      const q = w.eshots.find(o => o.kind === 'paper' && !o.dead && touch(s, o));
+      if (q) { q.dead = hit = true; w.xp += 10; emit(w, 'zap', q, { kind: 'paper', text: '+10' }); }
     }
     if (hit || s.life <= 0) { s.dead = true; emit(w, 'puff', s); }
   }
   w.shots = w.shots.filter(s => !s.dead);
 }
 
+// Schritt in Blickrichtung samt Schwerkraft
+function walk(w, e, sp, dt) {
+  e.vx = Math.sin(e.dir) * sp; e.vz = Math.cos(e.dir) * sp;
+  e.vy = Math.max(e.vy - T.grav * dt, -T.maxFall);
+  move(w, e, e.vx * dt, e.vy * dt, e.vz * dt);
+  if (e.y < T.pitY) { e.alive = false; e.deadT = 0; }
+}
+const edgeAhead = (w, e) => {
+  const a = e.r + 0.1;
+  return e.onGround && !solidAt(w, e.x + Math.sin(e.dir) * a, e.y - 0.1, e.z + Math.cos(e.dir) * a);
+};
+// Kante oder Wand voraus: ungefähr umdrehen, damit er nicht ewig dieselbe Linie läuft
+function patrol(w, e, sp, dt) {
+  if (e.hitWall || edgeAhead(w, e)) e.dir += Math.PI + (w.rnd() - 0.5) * 1.6;
+  walk(w, e, sp, dt);
+}
+
+const BRAINS = {
+  bug: (w, e, dt) => patrol(w, e, e.sp, dt),
+  vuln(w, e) {
+    // pendelt in Wellen um ihren Punkt, die Richtung wandert langsam weiter
+    const swing = Math.sin(e.t * e.sp) * 2.4, a = e.dir + e.t * 0.15;
+    e.x = e.x0 + Math.sin(a) * swing;
+    e.z = e.z0 + Math.cos(a) * swing;
+    e.y = e.y0 + Math.sin(e.t * e.sp * 2.3) * 0.64;
+  },
+  incident(w, e, dt, dist, toP) {
+    if (dist > T.sight) { patrol(w, e, e.sp * 0.5, dt); return; }
+    e.dir = toP;
+    if (e.onGround) {
+      e.hopT -= dt;
+      if (e.hopT <= 0 || e.hitWall) { e.vy = 17.2; e.hopT = 0.9 + w.rnd() * 0.6; }
+    }
+    walk(w, e, edgeAhead(w, e) || dist < 0.2 ? 0 : e.sp, dt);   // Verfolger bleibt an der Kante stehen
+  },
+  finding(w, e, dt, dist, toP) {
+    e.pauseT = Math.max(0, e.pauseT - dt);
+    if (dist < T.sight && (e.throwT -= dt) <= 0) {
+      e.dir = toP;
+      e.throwT = 2.3 + w.rnd() * 1.2;
+      e.pauseT = 0.5;
+      throwPaper(w, e, dist);
+    }
+    if (e.pauseT > 0) walk(w, e, 0, dt); else patrol(w, e, e.sp, dt);
+  },
+  checklist() {},
+  boss(w, e, dt, dist, toP) {
+    const active = w.introT <= 0, half = e.hp <= e.maxHp / 2, wasGround = e.onGround;
+    if (active) {
+      e.dir = toP;
+      if (e.onGround && (e.jumpT -= dt) <= 0) { e.vy = T.bossJump; e.jumpT = half ? T.bossWaitHalf : T.bossWait; }
+    }
+    walk(w, e, active && dist > 0.3 ? e.sp * (half ? 1.5 : 1) : 0, dt);
+    if (e.onGround && !wasGround && active) {
+      // Aufprall: Feuerbälle fliegen im Ring nach außen, abwechselnd weit und kurz
+      const n = half ? 8 : 6, turn = w.rnd() * Math.PI * 2;
+      for (let i = 0; i < n; i++) {
+        const a = turn + i / n * Math.PI * 2, v = (i % 2 ? 6 : 10.4) * (half ? 1.15 : 1);
+        w.eshots.push({ kind: 'fire', x: e.x, y: e.y + 1.4, z: e.z, r: 0.28, h: 0.56,
+                        vx: Math.sin(a) * v, vy: 15.2 + w.rnd() * 4.8, vz: Math.cos(a) * v, grav: T.fireGrav, life: 3, t: 0 });
+      }
+      emit(w, 'boom', { x: e.x, y: e.y, z: e.z, h: 0 });
+    }
+  },
+};
+
+// Im Bogen auf Brusthöhe von AGPMan gezielt, dort wo er beim Wurf steht
+function throwPaper(w, e, dist) {
+  const y = e.y + e.h - 0.4, v = Math.min(dist / T.paperTime, T.paperMax), t = Math.max(0.3, dist / (v || 1));
+  w.eshots.push({ kind: 'paper', x: e.x, y, z: e.z, r: 0.24, h: 0.4, vx: Math.sin(e.dir) * v, vz: Math.cos(e.dir) * v,
+                  vy: Math.min(16, (w.P.y + 0.7 - y) / t + T.paperGrav * t / 2), grav: T.paperGrav, life: 3, t: 0 });
+  emit(w, 'throw', e);
+}
+
 function updateEnemies(w, dt) {
   const P = w.P;
   const falling = P.vy < 0;   // einmal je Schritt, damit zwei Gegner nebeneinander beide als Treffer zählen
+  w.introT = Math.max(0, w.introT - dt);
   for (const e of w.enemies) {
     if (!e.alive) { e.deadT -= dt; continue; }
     e.t += dt;
-    if (e.kind === 'bug') {
-      // Kante oder Wand voraus: ungefähr umdrehen, damit er nicht ewig dieselbe Linie läuft
-      const fx = Math.sin(e.dir), fz = Math.cos(e.dir), a = e.r + 0.1;
-      if (e.hitWall || (e.onGround && !solidAt(w, e.x + fx * a, e.y - 0.1, e.z + fz * a))) {
-        e.dir += Math.PI + (w.rnd() - 0.5) * 1.6;
-      }
-      e.vx = Math.sin(e.dir) * e.sp; e.vz = Math.cos(e.dir) * e.sp;
-      e.vy = Math.max(e.vy - T.grav * dt, -T.maxFall);
-      move(w, e, e.vx * dt, e.vy * dt, e.vz * dt);
-      if (e.y < T.pitY) { e.alive = false; e.deadT = 0; }
+    e.hitT = Math.max(0, e.hitT - dt);
+    e.inv = Math.max(0, e.inv - dt);
+    e.grace = Math.max(0, e.grace - dt);
+    BRAINS[e.kind](w, e, dt, Math.hypot(P.x - e.x, P.z - e.z), Math.atan2(P.x - e.x, P.z - e.z));
+    if (!e.alive || e.grace > 0 || !touch(P, e)) continue;
+    if (falling && e.inv <= 0 && P.prevY >= e.y + e.h * (e.kind === 'boss' ? 0.6 : 0.4)) {
+      damage(w, e, e.kind === 'boss' ? 2 : 1, true);
+      e.grace = 0.15;   // überlebt er den Tritt, stecken die Füße noch kurz in ihm
+      P.launched = e.kind === 'boss';
+      P.vy = T.jump * (w.jumpHeld || P.launched ? T.bounceHeld : T.bounce);
+      P.sx = 0.8; P.sy = 1.2;
     } else {
-      // Schwachstelle: pendelt in Wellen um ihren Punkt, die Richtung wandert langsam weiter
-      const swing = Math.sin(e.t * e.sp) * 2.4, a = e.dir + e.t * 0.15;
-      e.x = e.x0 + Math.sin(a) * swing;
-      e.z = e.z0 + Math.cos(a) * swing;
-      e.y = e.y0 + Math.sin(e.t * e.sp * 2.3) * 0.64;
-    }
-    if (touch(P, e)) {
-      if (falling && P.prevY >= e.y + e.h * 0.4) {
-        kill(w, e, true);
-        P.vy = T.jump * (w.jumpHeld ? T.bounceHeld : T.bounce);
-        P.sx = 0.8; P.sy = 1.2;
-      } else {
-        hurt(w, e);
-        if (w.P !== P) return;   // letzter Schild weg, alles neu aufgebaut
-      }
+      hurt(w, e);
+      if (w.P !== P) return;   // letzter Schild weg, alles neu aufgebaut
     }
   }
   w.enemies = w.enemies.filter(e => e.alive || e.deadT > 0);
-  if (!w.enemies.length && (w.waveT += dt) > 2.5) { spawn(w); emit(w, 'wave', P, { text: 'Neue Tickets!' }); }
+  if (!w.enemies.length && !w.boss && (w.waveT += dt) > 2.5) { spawn(w); emit(w, 'wave', P, { text: 'Neue Tickets!' }); }
+}
+
+function updateEnemyShots(w, dt) {
+  const P = w.P;
+  for (const q of w.eshots) {
+    if (q.dead) continue;
+    q.t += dt;
+    q.life -= dt;
+    q.vy -= q.grav * dt;
+    q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt;
+    if (q.life <= 0 || q.y < T.pitY || w.room.solids.some(b => overlap(q, b))) { q.dead = true; emit(w, 'fizzle', q, { kind: q.kind }); }
+    else if (touch(P, q)) {
+      q.dead = true;
+      hurt(w, q);
+      if (w.P !== P) return;
+    }
+  }
+  w.eshots = w.eshots.filter(q => !q.dead);
+}
+
+function updateItems(w, dt) {
+  const P = w.P;
+  for (const it of w.items) {
+    it.t += dt;
+    if (Math.abs(it.x - P.x) > 0.95 || Math.abs(it.z - P.z) > 0.95 || P.y > it.y + it.h || P.y + P.h < it.y) continue;
+    if (it.kind === 'coffee') {
+      it.taken = true;
+      P.cap = Math.min(T.cap, P.cap + T.coffee);
+      emit(w, 'coffee', it, { text: 'Kaffee! +Kapazität' });
+    } else if (it.t > 1.4) { it.taken = w.done = true; emit(w, 'clear', it); }   // Testat: erst wenn der Boss verpufft ist
+  }
+  w.items = w.items.filter(it => !it.taken);
+  if (!w.items.some(it => it.kind === 'coffee') && (w.coffeeT -= dt) <= 0) {
+    const [x, y, z] = w.room.coffee[Math.floor(w.rnd() * w.room.coffee.length)];
+    w.items.push({ kind: 'coffee', x, y, z, h: 0.9, t: 0 });
+    w.coffeeT = T.coffeeWait;
+  }
 }
 
 // inp: x/z = Laufrichtung in der Welt (Länge bis 1), jump = gehalten, jumpPressed/shootPressed = gerade gedrückt
@@ -329,4 +497,6 @@ export function step(w, inp, dt = STEP) {
   updatePlayer(w, inp, dt);
   updateShots(w, dt);
   updateEnemies(w, dt);
+  updateEnemyShots(w, dt);
+  updateItems(w, dt);
 }

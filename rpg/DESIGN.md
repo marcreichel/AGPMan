@@ -88,19 +88,28 @@ Neu für 3D:
 | Schwachstelle | 1 | 120 | Schwebt in Wellen um einen Punkt, 2,4 m Ausschlag |
 | IT-Incident | 1 | 150 | Verfolgt ab 12 m Abstand mit 3,5 m/s, hüpft alle 0,9 bis 1,5 s |
 | Revisionsfeststellung | 2 | 250 | Geht mit 1,4 m/s, wirft ab 12 m alle 2,3 bis 3,5 s einen Mängelzettel |
-| Checkliste | 3 | 150 | Steht im Weg, seitliche Berührung kostet einen Schild |
+| Checkliste | 3 | 150, dazu 25 je abgehaktem Punkt | Steht im Weg, seitliche Berührung kostet einen Schild |
 
-Wie im Original fängt ein Haken Mängelzettel ab, Feuerbälle nicht. Mehrere Gegner
+Wie im Original fängt ein Haken Mängelzettel ab (10 XP), Feuerbälle nicht. Mängelzettel zielen auf
+die Stelle, an der AGPMan beim Wurf steht. Wer sich bewegt, wird selten getroffen. Mehrere Gegner
 hintereinander ohne Bodenkontakt zu erwischen, vervielfacht die XP.
 
 ### Major Incident
 
 - 30 Lebenspunkte statt 16. Mit "Dreifach-Haken" und "Schwerer Tritt" wäre der Kampf sonst
   nach wenigen Treffern vorbei. Haken macht 1 Schaden, Draufspringen 2.
-- Läuft mit 2,4 m/s auf AGPMan zu und springt alle 2,6 s mit 28,8 m/s ab.
-- Beim Aufprall fliegen 6 Feuerbälle im Ring nach außen.
+- Läuft mit 2,4 m/s auf AGPMan zu, duckt sich kurz und springt alle 2,6 s mit 28,8 m/s ab.
+  Ein roter Ring zeigt, wo er landet.
+- Beim Aufprall fliegen 6 Feuerbälle im Ring nach außen, abwechselnd weit und kurz.
 - Ab halber Energie 1,5-faches Tempo, Sprung alle 1,9 s, 8 Feuerbälle.
-- Fehlt Kaffee in der Arena, erscheint nach 7 s neuer.
+- Nach einem Tritt glüht er 0,6 s und springt sofort hoch. Wer über ihm bleibt, verbrennt sich.
+  Im Original kann man auf seinem Kopf weiterhüpfen, mit der Landehilfe wäre das in 3D zu leicht.
+- Fehlt Kaffee in der Arena, erscheint nach 7 s neuer auf einer der Plattformen.
+- Der Sieg gibt 2000 XP.
+
+Simulierte Kämpfe mit einfachen Bots, je 200, ohne Skills und mit 3 Schilden: Wer Abstand hält
+und nur wirft, gewinnt 195-mal und braucht im Schnitt 93 s. Wer draufspringt und dann ausweicht,
+braucht 36 s, gewinnt aber nur 51-mal. Wer nur auf ihm herumhüpft, verliert immer.
 
 ### Gegenstände
 
@@ -131,9 +140,9 @@ Darüber haben wir nicht gesprochen, ich habe das Einfachste gewählt:
 
 ## Reihenfolge
 
-1. **Testraum** für Bewegung und Kampf mit Software-Bug und Schwachstelle. Fertig zum
-   Ausprobieren. Weiter geht es erst, wenn sich das gut anfühlt.
-2. **Restliche Gegner und Boss.**
+1. **Testraum** für Bewegung und Kampf mit Software-Bug und Schwachstelle. Fertig.
+2. **Restliche Gegner und Boss.** Fertig zum Ausprobieren, im Menü als Testraum und Boss-Arena.
+   Dazu Kaffee und das Testat. Compliance-Punkte und Backups kommen mit dem Büro.
 3. **RPG-Teil**: XP und Level, Skills, NPCs, Quests, Speichern.
 4. **Büro**: Lobby, Großraumbüro, Archiv und Arena statt des grauen Raums, dazu die Musik.
 5. **Touch-Steuerung** für Handys, falls gewünscht. War bisher nicht besprochen.
@@ -141,7 +150,7 @@ Darüber haben wir nicht gesprochen, ich habe das Einfachste gewählt:
 
 ## Dateien
 
-- `sim.js`: Regeln, Physik, Gegner, Testraum. Kennt Three.js nicht.
+- `sim.js`: Regeln, Physik, Gegner, Boss, Räume. Kennt Three.js nicht.
 - `sim.test.mjs`: Tests dazu.
 - `models.js`: AGPMan, Gegner und Haken als 3D-Modelle.
 - `main.js`: Darstellung, Kamera, Eingabe, Ton.

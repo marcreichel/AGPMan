@@ -1,12 +1,12 @@
 // Darstellung, Eingabe und Ton. Die Regeln stehen in sim.js.
 import * as THREE from './vendor/three.module.js';
-import { C, makeCheck, makeEnemy, makeHero, mat, turn } from './models.js';
-import { createWorld, groundBelow, raycast, step, STEP, T } from './sim.js';
+import { C, makeCheck, makeEnemy, makeEnemyShot, makeHero, makeItem, mat, turn } from './models.js';
+import { createWorld, enterRoom, groundBelow, raycast, step, STEP, T } from './sim.js';
 
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const world = createWorld();
-window.agp = { world, T };   // zum Ausprobieren in der Konsole
+window.agp = { world, T };   // zum Ausprobieren in der Konsole, agp.info zählt Zeichenaufrufe
 
 // ---------------------------------------------------------------------------
 // Szene
@@ -14,6 +14,7 @@ window.agp = { world, T };   // zum Ausprobieren in der Konsole
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(2, devicePixelRatio));
 renderer.shadowMap.enabled = true;
+agp.info = renderer.info;
 document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#312e81');
@@ -49,22 +50,28 @@ function gridTexture() {
   return t;
 }
 const grid = gridTexture();
-const walls = [];
 const COLORS = { ground: '#9a9cb0', wall: '#6f7190', block: '#b9a58a', plat: '#8b87e8' };
-for (const s of world.room.solids) {
-  const w = s.x1 - s.x0, h = s.y1 - s.y0, d = s.z1 - s.z0;
-  const geo = new THREE.BoxGeometry(w, h, d), uv = geo.attributes.uv;
-  [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]].forEach(([u, v], f) => {
-    for (let i = f * 4; i < f * 4 + 4; i++) uv.setXY(i, uv.getX(i) * u, uv.getY(i) * v);
-  });
-  const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: COLORS[s.kind], map: grid }));
-  m.position.set(s.x0 + w / 2, s.y0 + h / 2, s.z0 + d / 2);
-  m.receiveShadow = true;
-  m.castShadow = s.kind === 'block' || s.kind === 'plat';
-  scene.add(m);
-  if (s.kind === 'wall') walls.push([s, m]);
+let roomView = null, walls = [], obstacles = [];
+function buildRoom() {
+  if (roomView) { scene.remove(roomView); roomView.traverse(m => { m.geometry?.dispose(); m.material?.dispose(); }); }
+  scene.add(roomView = new THREE.Group());
+  walls = [];
+  obstacles = world.room.solids.filter(s => s.kind !== 'wall');
+  for (const s of world.room.solids) {
+    const w = s.x1 - s.x0, h = s.y1 - s.y0, d = s.z1 - s.z0;
+    const geo = new THREE.BoxGeometry(w, h, d), uv = geo.attributes.uv;
+    [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]].forEach(([u, v], f) => {
+      for (let i = f * 4; i < f * 4 + 4; i++) uv.setXY(i, uv.getX(i) * u, uv.getY(i) * v);
+    });
+    const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: COLORS[s.kind], map: grid }));
+    m.position.set(s.x0 + w / 2, s.y0 + h / 2, s.z0 + d / 2);
+    m.receiveShadow = true;
+    m.castShadow = s.kind === 'block' || s.kind === 'plat';
+    roomView.add(m);
+    if (s.kind === 'wall') walls.push([s, m]);
+  }
 }
-const obstacles = world.room.solids.filter(s => s.kind !== 'wall');
+buildRoom();
 
 const hero = makeHero();
 scene.add(hero);
@@ -75,6 +82,7 @@ const flat = (geo, color, opacity) => {
 };
 const landing = flat(new THREE.CircleGeometry(0.5, 32), C.indigoDD, 0.45);       // Landepunkt unter AGPMan
 const landingRing = flat(new THREE.RingGeometry(0.5, 0.58, 32), C.indigoLL, 0.8);
+const bossRing = flat(new THREE.RingGeometry(1.35, 1.6, 40), '#ef4444', 0.9);         // wo der Boss landet
 const target = flat(new THREE.RingGeometry(0.75, 0.88, 32), C.green, 0.9);
 
 // ---------------------------------------------------------------------------
@@ -102,12 +110,22 @@ const sfx = {
   hurt: () => tone(240, 70, 0.4, 'sawtooth', 0.07),
   empty: () => tone(160, 120, 0.1, 'square', 0.04),
   over: () => [392, 330, 262, 196].forEach((f, i) => tone(f, f * 0.97, 0.3, 'triangle', 0.08, i * 0.22)),
+  tick: () => { tone(1500, 2600, 0.12, 'sine', 0.06); tone(2200, 3200, 0.1, 'sine', 0.03, 0.06); },
+  hit: () => tone(420, 160, 0.1, 'square', 0.05),
+  throw: () => tone(500, 300, 0.1, 'triangle', 0.035),
+  boom: () => { tone(140, 40, 0.45, 'sawtooth', 0.09); tone(90, 30, 0.5, 'triangle', 0.1, 0.03); },
+  alarm: () => [880, 660, 880, 660].forEach((f, i) => tone(f, f, 0.14, 'square', 0.04, i * 0.16)),
+  bossDown: () => { sfx.boom(); [262, 330, 392, 523, 659, 784, 1046].forEach((f, i) => tone(f, f, 0.18, 'square', 0.05, i * 0.09)); },
+  clear: () => [523, 659, 784, 1046, 1318].forEach((f, i) => tone(f, f, 0.2, 'square', 0.045, i * 0.11)),
+  coffee: () => sfx.wave(),
   wave: () => [660, 880, 1100].forEach((f, i) => tone(f, f * 1.05, 0.1, 'triangle', 0.07, i * 0.07)),
 };
 
 // ---------------------------------------------------------------------------
 // Effekte
 // ---------------------------------------------------------------------------
+let shake = 0;
+const ENEMY_COLORS = { bug: '#ef4444', vuln: '#f97316', incident: '#facc15', finding: '#94a3b8', checklist: C.green };
 const bits = [], pops = [];
 const bitGeo = new THREE.IcosahedronGeometry(0.09, 0);
 function burst(at, n, color, speed) {
@@ -130,7 +148,12 @@ function popup(at, str, color) {
 const FX = {
   jump: e => burst(e, 5, C.indigoL, 2), land: e => burst(e, 6, C.indigoLL, 2.5), puff: e => burst(e, 5, C.green, 3.5),
   hurt: e => burst(e, 12, '#f87171', 6),
-  stomp: e => { burst(e, 10, '#ffffff', 7); burst(e, 8, e.kind === 'bug' ? '#ef4444' : '#f97316', 5); },
+  stomp: e => { burst(e, 10, '#ffffff', 7); burst(e, 8, ENEMY_COLORS[e.kind] || '#ffffff', 5); },
+  hit: e => burst(e, 7, '#ffffff', 5), tick: e => burst(e, 8, C.green, 5),
+  fizzle: e => burst(e, 5, e.kind === 'fire' ? '#f97316' : '#ffffff', 3), coffee: e => burst(e, 10, '#d97706', 4),
+  boom: e => { shake = 0.3; burst(e, 16, '#f97316', 9); },
+  bossDown: e => { shake = 0.6; for (const c of [C.gold, '#ffffff', '#f97316']) burst(e, 18, c, 11); },
+  clear: e => { burst(e, 30, C.gold, 8); finish(); },
 };
 FX.zap = FX.stomp;
 function updateFx(dt) {
@@ -173,21 +196,43 @@ function setPlaying(on) {
     $('title').textContent = 'Pause';
     $('sub').textContent = `${world.xp} XP gesammelt`;
     $('go').textContent = 'Weiter';
+    $('go').hidden = false;
     document.exitPointerLock();
     $('go').focus();
   }
+}
+// Testat eingesammelt: kurz jubeln lassen, dann das Menü mit der Raumwahl
+function finish() {
+  setTimeout(() => {
+    if (!world.done || !playing) return;
+    setPlaying(false);
+    $('title').textContent = 'Testat erteilt!';
+    $('go').hidden = true;
+    $('boss').focus();
+  }, 900);
+}
+function start(room) {
+  enterRoom(world, room);
+  buildRoom();
+  yaw = 0; pitch = 0.32;
+  prev = { ...world.P };
+  setPlaying(true);
 }
 // Klappt nicht immer sofort, etwa direkt nach Esc. Dann dreht die Kamera bei gedrückter rechter Maustaste,
 // und der nächste Klick versucht es erneut.
 function lock() { canvas.requestPointerLock()?.catch?.(() => {}); }
 document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && playing) setPlaying(false); });
 addEventListener('blur', () => { if (playing) setPlaying(false); });
+// Vor dem ersten Start und nach dem Testat gibt es nichts fortzusetzen
+function togglePause() { if (playing || !$('go').hidden) setPlaying(!playing); }
 $('go').onclick = () => setPlaying(true);
+$('test').onclick = () => start('test');
+$('boss').onclick = () => start('boss');
 
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.code === 'KeyM' && !e.repeat) muted = !muted;
-  if (e.code === 'KeyP' && !e.repeat) { setPlaying(!playing); return; }
+  if (e.code === 'KeyP' && !e.repeat) { togglePause(); return; }
   if (!playing) return;
   if (e.code === 'Escape') { setPlaying(false); return; }
   if (/^(Space|Arrow)/.test(e.code)) e.preventDefault();
@@ -218,8 +263,8 @@ function readInput(dt) {
   if (pad) {
     const dead = v => Math.abs(v) < 0.15 ? 0 : v;
     const pressed = b => { const now = pad.buttons[b].pressed, hit = now && !padWas[b]; padWas[b] = now; return hit; };
-    const [a, x, start] = [pressed(0), pressed(2), pressed(9)];
-    if (start) { setPlaying(!playing); return; }
+    const [a, x, menu] = [pressed(0), pressed(2), pressed(9)];
+    if (menu) { togglePause(); return; }
     if (playing) {
       rx += dead(pad.axes[0]); fw -= dead(pad.axes[1]);
       look(dead(pad.axes[2]) * 2.8 * dt, dead(pad.axes[3]) * 1.8 * dt);
@@ -269,13 +314,26 @@ function draw(dt, mix) {
 
   for (const e of world.enemies) {
     const v = syncView(e, () => makeEnemy(e.kind));
-    if (e.alive) v.userData.update(e, P);
-    else {
-      const k = clamp(e.deadT / 0.45, 0, 1);
+    if (e.alive) {
+      v.userData.update(e, P);
+      if (e.hitT > 0) v.position.x += Math.sin(t * 90) * 0.06;
+      if (e.kind === 'boss') v.visible = !(e.inv > 0 && Math.sin(t * 50) > 0.4);
+    } else {
+      const k = clamp(e.deadT / e.deadMax, 0, 1);
+      v.visible = true;
       if (e.stomped) v.scale.set(1 + (1 - k) * 0.6, 0.12 + k * 0.4, 1 + (1 - k) * 0.6);
       else v.scale.setScalar(k * (1.6 - k * 0.6) + 0.01);
     }
   }
+  const boss = world.boss, by = boss?.alive && !boss.onGround ? groundBelow(world, boss.x, boss.y, boss.z) : null;
+  bossRing.visible = by !== null;
+  if (by !== null) bossRing.position.set(boss.x, by + 0.05, boss.z);
+  for (const q of world.eshots) {
+    const v = syncView(q, () => makeEnemyShot(q.kind));
+    v.position.y += q.h / 2;
+    v.userData.update(q);
+  }
+  for (const it of world.items) syncView(it, () => makeItem(it.kind)).userData.update(it);
   target.visible = false;
   for (const s of world.shots) {
     const v = syncView(s, makeCheck);
@@ -297,6 +355,8 @@ function draw(dt, mix) {
   camDist = free < camDist ? free : camDist + (free - camDist) * soft;
   camera.position.copy(eye.copy(focus).addScaledVector(back, camDist));
   camera.lookAt(focus);
+  shake = Math.max(0, shake - dt);
+  if (shake) camera.position.add(eye.set(Math.sin(t * 71), Math.sin(t * 83), Math.sin(t * 97)).multiplyScalar(shake * 0.5));
   // Zimmerwände halten die Kamera nicht auf, sondern verschwinden, solange sie die Sicht verdecken
   for (const [s, m] of walls) m.visible = raycast([s], focus, back, camDist + 0.5) === camDist + 0.5;
 
@@ -313,6 +373,9 @@ function draw(dt, mix) {
   }
   $('cap').style.transform = `scaleX(${P.cap / T.cap})`;
   $('cap').classList.toggle('low', P.cap < 30);
+  $('bossbar').hidden = !boss?.alive;
+  if (boss?.alive) $('bosshp').style.transform = `scaleX(${boss.hp / boss.maxHp})`;
+  $('intro').hidden = !(world.introT > 0);
   renderer.render(scene, camera);
 }
 
@@ -336,6 +399,5 @@ function frame(now) {
   draw(playing ? dt : 0, playing ? acc / STEP : 1);
 }
 requestAnimationFrame(frame);
-$('go').disabled = false;
-$('go').textContent = 'Los geht’s';
-$('go').focus();
+$('test').disabled = $('boss').disabled = false;
+$('test').focus();

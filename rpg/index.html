@@ -19,14 +19,22 @@
   #xp { position: absolute; right: 20px; top: 18px; padding: 8px 14px; border-radius: 14px; background: rgba(30, 27, 75, .72); color: #fef08a; font-weight: 700; }
   .pop { position: absolute; left: 0; top: 0; font-weight: 800; font-size: 19px; color: #fef08a; white-space: nowrap;
          text-shadow: 0 0 4px #1e1b4b, 0 2px 0 #1e1b4b, 0 -1px 0 #1e1b4b, 1px 0 0 #1e1b4b, -1px 0 0 #1e1b4b; }
+  #bossbar { position: absolute; left: 50%; bottom: 26px; width: min(520px, 70vw); transform: translateX(-50%); text-align: center; font-weight: 800; color: #fff; text-shadow: 0 1px 4px #1e1b4b; }
+  #bossbar div { height: 14px; margin-top: 5px; border-radius: 7px; background: rgba(30, 27, 75, .8); overflow: hidden; }
+  #bossbar #bosshp { height: 100%; margin: 0; border-radius: 0; background: linear-gradient(#fb923c, #dc2626); transform-origin: left; }
+  #intro { position: absolute; left: 0; right: 0; top: 7%; text-align: center; font-size: 22px; font-weight: 700; color: #fed7aa; text-shadow: 0 2px 8px #1e1b4b; }
+  #intro b { display: block; font-size: 52px; line-height: 1.15; color: #fff; }
+  #hud [hidden] { display: none; }
   #menu { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(30, 27, 75, .55); }
   #menu[hidden] { display: none; }
-  #card { max-width: 25em; padding: 26px 32px; border-radius: 20px; background: rgba(30, 27, 75, .93); text-align: center; }
+  #card { max-width: 27em; padding: 26px 32px; border-radius: 20px; background: rgba(30, 27, 75, .93); text-align: center; }
   h1 { margin: 0 0 4px; font-size: 30px; color: #fff; }
   p { margin: 0 0 16px; color: #a5b4fc; }
   dl { display: grid; grid-template-columns: auto auto; gap: 6px 18px; margin: 0 0 20px; text-align: left; }
   dt { color: #a5b4fc; } dd { margin: 0; }
-  button { font: inherit; font-weight: 700; font-size: 18px; color: #fff; background: #4f46e5; border: 0; border-radius: 12px; padding: 11px 28px; cursor: pointer; }
+  button { font: inherit; font-weight: 700; font-size: 18px; color: #fff; background: #4f46e5; border: 0; border-radius: 12px; padding: 11px 28px; margin: 0 4px 8px; cursor: pointer; }
+  button[hidden] { display: none; }
+  button.alt { background: #3730a3; }
   button:hover { background: #6366f1; }
   button:focus-visible { outline: 3px solid #facc15; outline-offset: 3px; }
 </style>
@@ -35,6 +43,8 @@
 <div id="hud" hidden>
   <div id="status"><div id="lives"></div><div id="bar"><div id="cap"></div></div></div>
   <div id="xp"></div>
+  <div id="bossbar" hidden>Major Incident<div><div id="bosshp"></div></div></div>
+  <div id="intro" hidden><b>Major Incident</b>Alle Systeme brennen!</div>
 </div>
 <div id="menu"><div id="card">
   <h1 id="title">AGPMan RPG</h1>
@@ -47,7 +57,9 @@
     <dt>Pause / Ton</dt><dd>Esc oder P / M</dd>
     <dt>Gamepad</dt><dd>Sticks, unterer und linker Knopf</dd>
   </dl>
-  <button id="go" disabled>Lädt …</button>
+  <button id="go" hidden>Weiter</button>
+  <button id="test" class="alt" disabled>Testraum</button>
+  <button id="boss" class="alt" disabled>Boss-Arena</button>
 </div></div>
 <script>
   // Module laden nicht per Doppelklick auf die Datei, dann bliebe der Knopf stumm

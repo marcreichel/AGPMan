@@ -4,9 +4,9 @@ import { createWorld, raycast, step, STEP, T } from './sim.js';
 
 let seed;
 const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
-const world = (enemies = []) => {
+const world = (enemies = [], room) => {
   seed = 42;
-  const w = createWorld(rnd);
+  const w = createWorld(rnd, room);
   w.room.enemies = enemies;
   w.enemies = [];
   if (enemies.length) { w.waveT = 99; step(w, input()); }   // stellt genau diese Gegner auf
@@ -111,6 +111,73 @@ const tests = {
     run(w, input(), 120);
     assert.equal(w.enemies.length, 5);
     for (const e of w.enemies) { assert.equal(e.y, 0); assert.ok(Math.abs(e.x) < 20 && Math.abs(e.z) < 20); }
+  },
+  'IT-Incident verfolgt hüpfend und stürzt nicht in die Grube'() {
+    const w = world([['incident', 0, 2]]);
+    const e = w.enemies[0]; let top = 0;
+    place(w, 0, 12);
+    run(w, input(), 1.5, () => { top = Math.max(top, e.y); });
+    assert.ok(e.z > 5, 'kommt näher'); near(top, 1.95, 0.15, 'Hüpfhöhe');
+    w.enemies[0].z = -5; place(w, 0, -15);
+    run(w, input(), 0.5); assert.ok(e.alive);
+  },
+  'Revisionsfeststellung: trifft Stehende, Haken fängt Zettel ab, 2 Treffer nötig'() {
+    for (const dist of [4, 8, 11]) {
+      const w = world([['finding', 0, 0]]);
+      w.enemies[0].sp = 0; w.enemies[0].throwT = 0;
+      place(w, 0, dist);
+      run(w, input(), 1.4);
+      assert.equal(w.P.lives, 2, 'aus ' + dist + ' m');
+    }
+    const w = world([['finding', 0, 0]]);
+    w.enemies[0].sp = 0; w.enemies[0].throwT = 0;
+    place(w, 0, 8);
+    const inp = input();
+    run(w, inp, 0.55); assert.equal(w.eshots.length, 1);
+    w.enemies[0].throwT = 9;
+    Object.assign(w.eshots[0], { x: 0, y: 1, z: 5, vx: 0, vy: 0, vz: 0, grav: 0 });
+    w.P.face = Math.PI; inp.shootPressed = true;
+    run(w, inp, 0.5); assert.equal(w.eshots.length, 0); assert.equal(w.xp, 10); assert.equal(w.P.lives, 3);
+    inp.shootPressed = true; run(w, inp, 0.7); assert.equal(w.enemies[0].hp, 1);
+    inp.shootPressed = true; run(w, inp, 0.7); assert.equal(w.xp, 260);
+  },
+  'Checkliste: dreimal draufspringen, ohne sich dabei zu verletzen'() {
+    const w = world([['checklist', 0, 5]]);
+    place(w, 0.2, 5, 3); w.P.onGround = false;
+    run(w, input(), 1.2);
+    assert.equal(w.P.lives, 3); assert.equal(w.enemies.length, 0); assert.equal(w.xp, 25 + 25 + 150 * 3);
+  },
+  'Boss: ruht im Intro, springt, wirft 6 und ab halber Energie 8 Feuerbälle'() {
+    seed = 42; const w = createWorld(rnd, 'boss');
+    const balls = () => { let n = 0; run(w, input(), 6, () => { w.P.inv = 1; n = Math.max(n, w.eshots.length); }); return n; };
+    run(w, input(), 2.5); assert.equal(w.boss.z, -7); assert.equal(w.eshots.length, 0);
+    assert.equal(balls(), 6);
+    w.boss.hp = 15; w.eshots = []; assert.equal(balls(), 8);
+  },
+  'Boss: Tritt macht 2 Schaden, wer über ihm bleibt, verbrennt sich'() {
+    const w = world([], 'boss');
+    w.introT = 0;
+    const b = w.boss = Object.assign(createWorld(rnd, 'boss').boss, { x: 0, z: 0, onGround: true });
+    w.enemies = [b];
+    place(w, 0, 0, 5); w.P.onGround = false;
+    run(w, input(), 0.4); assert.equal(b.hp, T.bossHp - 2); assert.equal(w.P.lives, 3);
+    run(w, input(), 0.5); assert.equal(w.P.lives, 2);
+  },
+  'Boss besiegt: Testat erscheint, Einsammeln beendet'() {
+    const w = createWorld(rnd, 'boss');
+    w.boss.hp = 1; w.introT = 0; Object.assign(w.boss, { x: 0, z: 3, sp: 0 });
+    place(w, 0, 9);
+    run(w, input({ shootPressed: true }), 0.6);
+    assert.equal(w.xp, 2000); assert.ok(!w.done);
+    place(w, 0, 0); run(w, input(), 1.5); assert.ok(w.done);
+    run(w, input(), 5); assert.equal(w.enemies.length, 0, 'keine neue Welle');
+  },
+  'Kaffee lädt auf und kommt nach'() {
+    const w = createWorld(rnd, 'boss');
+    w.enemies = []; run(w, input(), 0.1); w.P.cap = 20;
+    const c = w.items[0]; place(w, c.x, c.z, c.y); run(w, input(), 0.05);
+    near(w.P.cap, 65, 0.5, 'Kapazität'); assert.equal(w.items.length, 0);
+    place(w, 0, 10); run(w, input(), T.coffeeWait + 0.1); assert.equal(w.items.length, 1);
   },
   'Sichtstrahl endet an der Wand'() {
     near(raycast(world().room.solids, { x: 0, y: 1, z: 10 }, { x: 0, y: 0, z: 1 }, 50), 10, 1e-9, 'Abstand');

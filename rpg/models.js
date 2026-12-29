@@ -8,7 +8,56 @@ export const C = {
 };
 const outlineMat = new THREE.MeshBasicMaterial({ color: C.outline, side: THREE.BackSide });
 const mats = {};
-export const mat = color => mats[color] ??= new THREE.MeshToonMaterial({ color });
+export const mat = color => mats[color] ??= newMat(color);
+function newMat(color) {
+  const m = new THREE.MeshToonMaterial({ color });
+  flatMats.add(m);
+  return m;
+}
+
+// Fasst alle starren Teile einer Gelenkgruppe zu zwei Meshes zusammen, eins für die Farben und eins für den Umriss.
+// Sonst wären es über 700 Zeichenaufrufe im Testraum. Teile, die sich einzeln bewegen, tragen userData.keep.
+const bakedMat = new THREE.MeshToonMaterial({ vertexColors: true });
+const flatMats = new Set([outlineMat]);
+function merge(list, material) {
+  const pos = [], nor = [], col = [], idx = [], v = new THREE.Vector3(), n3 = new THREE.Matrix3();
+  for (const [mesh, m] of list) {
+    const { position: p, normal: n } = mesh.geometry.attributes, first = pos.length / 3, c = mesh.material.color;
+    n3.getNormalMatrix(m);
+    for (let i = 0; i < p.count; i++) {
+      pos.push(...v.fromBufferAttribute(p, i).applyMatrix4(m));
+      nor.push(...v.fromBufferAttribute(n, i).applyMatrix3(n3).normalize());
+      col.push(c.r, c.g, c.b);
+    }
+    const ix = mesh.geometry.index;
+    for (let i = 0; i < (ix ? ix.count : p.count); i++) idx.push(first + (ix ? ix.getX(i) : i));
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  return new THREE.Mesh(g, material);
+}
+function bake(root) {
+  const groups = [];
+  root.traverse(o => { if (!o.isMesh) groups.push(o); });
+  for (const g of groups) {
+    const body = [], line = [], fixed = c => c.isMesh && !c.userData.keep && flatMats.has(c.material);
+    (function collect(o, m) {
+      for (const c of o.children.filter(fixed)) {
+        c.updateMatrix();
+        const at = m.clone().multiply(c.matrix);
+        (c.material === outlineMat ? line : body).push([c, at]);
+        collect(c, at);
+      }
+    })(g, new THREE.Matrix4());
+    g.remove(...g.children.filter(fixed));
+    if (body.length) { const b = merge(body, bakedMat); b.castShadow = true; g.add(b); }
+    if (line.length) g.add(merge(line, outlineMat));
+  }
+  return root;
+}
 
 // Mesh mit dunklem Umriss: dieselbe Form, entlang der Normalen aufgeblasen und von innen gezeichnet
 function part(parent, geo, color, x = 0, y = 0, z = 0, outline = 0.018) {
@@ -37,10 +86,18 @@ function limb(parent, x, y, z, l1, l2, r1, r2, color) {
   return { end, pose(a1, a2) { a.rotation.x = -a1; b.rotation.x = a1 - a2; } };
 }
 
-function emblem() {
+function canvasMat(w, h, paint) {
   const cv = document.createElement('canvas');
-  cv.width = cv.height = 256;
-  const c = cv.getContext('2d');
+  cv.width = w; cv.height = h;
+  paint(cv.getContext('2d'));
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return new THREE.MeshBasicMaterial({ map: t });
+}
+// AGP-Logo im weißen Kreis, für die Brust und das Testat
+let logoMat = null;
+const emblem = radius => new THREE.Mesh(new THREE.CircleGeometry(radius, 32), logoMat ??= canvasMat(256, 256, c => {
   c.fillStyle = '#ffffff';
   c.beginPath(); c.arc(128, 128, 128, 0, Math.PI * 2); c.fill();
   c.translate(128, 128); c.scale(6.6, 6.6); c.translate(-43.6, -72.4);
@@ -50,11 +107,7 @@ function emblem() {
     ['m 37.833,71.127 -2.032,5.016 h 5.035 l 2.033,-5.016 z'], ['m 49.024,63.159 -2.032,5.035 h 5.028 l 2.033,-5.035 z', 1],
     ['m 41.059,63.159 -2.032,5.035 h 5.029 l 2.037,-5.035 z'], ['m 33.095,63.159 -2.031,5.035 h 5.026 l 2.035,-5.035 z'],
   ]) { const p = new Path2D(d); c.stroke(p); if (fill) c.fill(p); }
-  const t = new THREE.CanvasTexture(cv);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
-  return new THREE.Mesh(new THREE.CircleGeometry(0.2, 32), new THREE.MeshBasicMaterial({ map: t }));
-}
+}));
 
 // Böse Augen für Gegner: weiß, Pupille, schräge Braue
 function eyes(parent, y, z, gap, r) {
@@ -85,7 +138,7 @@ export function makeHero() {
   part(root, new THREE.CylinderGeometry(0.3, 0.24, 0.16, 24).scale(1, 1, 0.72), '#5b21b6', 0, 0.54, 0);
   part(root, new THREE.CylinderGeometry(0.31, 0.31, 0.1, 24).scale(1, 1, 0.72), C.indigoLL, 0, 0.66, 0);
   part(root, new THREE.BoxGeometry(0.19, 0.17, 0.06), C.gold, 0, 0.66, 0.23);
-  const logo = emblem();
+  const logo = emblem(0.2);
   logo.position.set(0, 1.12, 0.312);
   root.add(logo);
 
@@ -100,6 +153,7 @@ export function makeHero() {
     tail.rotation.set(0.35, s * 0.3, 0);
   }
   const lids = [-1, 1].map(s => part(head, sphere(0.078, 1, 0.95, 0.5), '#ffffff', s * 0.125, 0.02, 0.325, 0.008));
+  for (const l of lids) l.userData.keep = true;   // blinzeln einzeln
   const smile = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.014, 6, 16, Math.PI * 0.7), mat('#7c2d12'));
   smile.position.set(0, -0.12, 0.31); smile.rotation.set(0.35, 0, Math.PI * 1.15);
   head.add(smile);
@@ -143,7 +197,7 @@ export function makeHero() {
     root.scale.set(P.sx, P.sy, P.sx);
     root.visible = !(P.inv > 0 && Math.sin(t * 40) > 0.3);
   };
-  return root;
+  return bake(root);
 }
 
 function makeBug() {
@@ -206,7 +260,193 @@ function makeVuln() {
   };
   return root;
 }
-export const makeEnemy = kind => (kind === 'bug' ? makeBug : makeVuln)();
+
+// Flamme: Tropfen mit Farbverlauf, dessen Spitze im Vertex-Takt züngelt
+const FIRE = ['#fff7c2', '#fde047', '#fb923c', '#ea580c', '#b91c1c'].map(c => new THREE.Color(c));
+const fireMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+function flame(parent, r, h, x = 0, z = 0) {
+  const pts = [[0, 0], [0.55, 0.02], [0.88, 0.12], [1, 0.27], [0.9, 0.44], [0.66, 0.62], [0.38, 0.79], [0.16, 0.92], [0, 1]];
+  const geo = new THREE.LatheGeometry(pts.map(([a, b]) => new THREE.Vector2(a * r, b * h)), 18);
+  const p = geo.attributes.position, col = new Float32Array(p.count * 3), c = new THREE.Color();
+  for (let i = 0; i < p.count; i++) {
+    const k = Math.min(3.999, p.getY(i) / h * 4.4);
+    c.copy(FIRE[Math.floor(k)]).lerp(FIRE[Math.floor(k) + 1], k % 1).toArray(col, i * 3);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const m = new THREE.Mesh(geo, fireMat), rest = p.array.slice();
+  m.position.set(x, 0, z);
+  parent.add(m);
+  const ph = x * 7 + z * 5;
+  return t => {
+    for (let i = 0; i < p.count; i++) {
+      const y = rest[i * 3 + 1], k = y / h, w = k * k * r * 0.55;
+      p.setXYZ(i, rest[i * 3] + Math.sin(t * 9 + ph - k * 4) * w, y * (1 + Math.sin(t * 13 + ph) * 0.08 * k), rest[i * 3 + 2] + Math.cos(t * 7 + ph - k * 3) * w);
+    }
+    p.needsUpdate = true;
+  };
+}
+// IT-Incident und Major Incident sind dasselbe Feuer in zwei Größen
+function makeFire(size) {
+  const root = new THREE.Group(), body = group(root, 0, 0, 0);
+  const flames = [flame(body, 0.44 * size, 1.25 * size)];
+  for (let i = 0; i < 6; i++) {
+    const a = i / 6 * Math.PI * 2 + 0.5;
+    flames.push(flame(body, 0.2 * size, (0.62 + (i % 3) * 0.12) * size, Math.sin(a) * 0.32 * size, Math.cos(a) * 0.32 * size));
+  }
+  const face = group(body, 0, 0, 0);
+  eyes(face, 0.46 * size, 0.46 * size, 0.15 * size, 0.1 * size);
+  part(face, sphere(0.09 * size, 1.2, 0.7, 0.4), '#7f1d1d', 0, 0.25 * size, 0.5 * size, 0);
+  root.userData.update = (e, P) => {
+    root.rotation.y = turn(root.rotation.y, Math.atan2(P.x - e.x, P.z - e.z), 0.12);
+    for (const f of flames) f(e.t);
+    // duckt sich vor dem Sprung und streckt sich im Flug
+    const crouch = e.kind === 'boss' && e.onGround ? Math.max(0, 1 - e.jumpT / 0.4) * 0.35 : 0;
+    const sy = 1 - crouch + (e.onGround ? 0 : Math.min(0.2, Math.abs(e.vy) * 0.008));
+    body.scale.set(1 + (1 - sy) * 0.6, sy, 1 + (1 - sy) * 0.6);
+  };
+  return root;
+}
+function makeBoss() {
+  const root = makeFire(2.35);
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.5), canvasMat(144, 80, c => {
+    c.fillStyle = '#7f1d1d'; c.fillRect(0, 0, 144, 80);
+    c.strokeStyle = '#ffffff'; c.lineWidth = 6; c.strokeRect(6, 6, 132, 68);
+    c.fillStyle = '#ffffff'; c.font = '900 54px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText('P1', 72, 43);
+  }));
+  sign.position.set(0, 3.5, 0);
+  root.add(sign);
+  return root;
+}
+
+function makeFinding() {
+  const root = new THREE.Group();
+  const legs = [-1, 1].map(s => {
+    const l = limb(root, s * 0.13, 0.46, 0, 0.18, 0.18, 0.085, 0.075, '#334155');
+    part(l.end, sphere(0.1, 1, 0.6, 1.5), '#111827', 0, -0.02, 0.05);
+    return l;
+  });
+  part(root, new THREE.CylinderGeometry(0.27, 0.33, 0.62, 20).scale(1, 1, 0.72), '#64748b', 0, 0.76, 0);
+  part(root, new THREE.ConeGeometry(0.13, 0.3, 3).rotateX(Math.PI).rotateY(Math.PI).scale(1, 1, 0.3), '#ffffff', 0, 0.93, 0.2, 0);
+  part(root, new THREE.OctahedronGeometry(0.07).scale(0.7, 2.6, 0.5), '#dc2626', 0, 0.84, 0.25, 0.008);
+  const arms = [-1, 1].map(s => {
+    const a = limb(root, s * 0.33, 0.98, 0, 0.17, 0.16, 0.075, 0.065, '#64748b');
+    part(a.end, sphere(0.085), '#e8b892', 0, -0.03, 0);
+    return a;
+  });
+  // Klemmbrett in der linken Hand
+  const board = group(root, 0.27, 0.78, 0.36);
+  board.rotation.set(-0.35, -0.25, 0);
+  part(board, new THREE.BoxGeometry(0.36, 0.46, 0.03), '#92400e');
+  part(board, new THREE.BoxGeometry(0.29, 0.36, 0.02), '#ffffff', 0, -0.02, 0.02, 0);
+  part(board, new THREE.BoxGeometry(0.14, 0.06, 0.05), '#94a3b8', 0, 0.21, 0.02, 0.008);
+  redCross(board, 0.2, 0.035);
+
+  const head = group(root, 0, 1.3, 0);
+  part(head, sphere(0.25), '#e8b892');
+  part(head, new THREE.SphereGeometry(0.265, 20, 8, 0, Math.PI * 2, 0, Math.PI * 0.45), '#57534e', 0, 0.02, -0.03).rotation.x = -0.3;
+  for (const s of [-1, 1]) {
+    part(head, new THREE.TorusGeometry(0.085, 0.014, 8, 20), '#111111', s * 0.1, 0.02, 0.24, 0);
+    part(head, sphere(0.035, 1, 1, 0.5), '#111111', s * 0.095, 0.015, 0.24, 0);
+    part(head, new THREE.BoxGeometry(0.13, 0.025, 0.03), '#44403c', s * 0.1, 0.135, 0.22, 0).rotation.z = s * 0.35;
+  }
+  part(head, new THREE.BoxGeometry(0.14, 0.018, 0.02), '#7f1d1d', 0, -0.12, 0.225, 0).rotation.z = 0.12;
+  const hat = group(head, 0, 0.17, -0.01);
+  part(hat, new THREE.CylinderGeometry(0.34, 0.34, 0.035, 24), '#1f2937');
+  part(hat, new THREE.CylinderGeometry(0.2, 0.22, 0.24, 24), '#1f2937', 0, 0.13, 0);
+  part(hat, new THREE.CylinderGeometry(0.224, 0.226, 0.05, 24), '#7f1d1d', 0, 0.045, 0, 0);
+
+  root.userData.update = e => {
+    root.rotation.y = turn(root.rotation.y, e.dir, 0.15);
+    const l = e.pauseT > 0 ? 0 : Math.sin(e.t * 8) * 0.5;
+    legs[0].pose(l, l); legs[1].pose(-l, -l);
+    const wind = e.pauseT > 0 ? 1 - e.pauseT / 0.5 : 0;       // Wurf: Arm schnellt von oben nach unten
+    if (e.pauseT > 0) arms[0].pose(2.6 - wind * 2, 2.8 - wind * 2); else arms[0].pose(-l * 0.8, -l * 0.8 + 0.3);
+    arms[1].pose(0.55, 1.5);
+    hat.visible = e.hp === e.maxHp;                            // der erste Treffer kostet den Hut
+  };
+  return root;
+}
+function redCross(parent, size, z) {
+  for (const s of [-1, 1]) part(parent, new THREE.BoxGeometry(size * 1.2, size * 0.14, 0.012), '#dc2626', 0, -0.02, z, 0).rotation.z = s * 0.8;
+}
+
+function makeChecklist() {
+  const root = new THREE.Group(), body = group(root, 0, 0.12, 0);
+  for (const s of [-1, 1]) part(root, sphere(0.13, 1, 0.7, 1.4), '#1f2937', s * 0.28, 0.08, 0.04);
+  part(body, new THREE.BoxGeometry(1.2, 1.28, 0.16), '#b45309', 0, 0.64, 0, 0.025);
+  part(body, new THREE.BoxGeometry(0.98, 1.06, 0.03), '#f8fafc', 0, 0.6, 0.09, 0);
+  part(body, new THREE.BoxGeometry(0.48, 0.2, 0.12), '#94a3b8', 0, 1.27, 0.06, 0.018);
+  const checks = [0, 1, 2].map(i => {
+    const y = 0.68 - i * 0.22;
+    part(body, new THREE.BoxGeometry(0.17, 0.17, 0.02), '#475569', -0.32, y, 0.105, 0);
+    part(body, new THREE.BoxGeometry(0.12, 0.12, 0.022), '#ffffff', -0.32, y, 0.107, 0);
+    part(body, new THREE.BoxGeometry(0.48, 0.065, 0.02), '#cbd5e1', 0.12, y, 0.105, 0);
+    const c = makeCheck();
+    c.scale.setScalar(0.55);
+    c.position.set(-0.3, y + 0.02, 0.15);
+    body.add(c);
+    return c;
+  });
+  eyes(body, 0.95, 0.12, 0.17, 0.1);
+  root.userData.update = (e, P) => {
+    root.rotation.y = turn(root.rotation.y, Math.atan2(P.x - e.x, P.z - e.z), 0.05);
+    body.scale.y = 1 + Math.sin(e.t * 3) * 0.03 - e.hitT * 0.6;
+    checks.forEach((c, i) => { c.visible = i < e.maxHp - e.hp; });
+  };
+  return root;
+}
+const MAKERS = { bug: makeBug, vuln: makeVuln, incident: () => makeFire(1), finding: makeFinding, checklist: makeChecklist, boss: makeBoss };
+export const makeEnemy = kind => bake(MAKERS[kind]());
+
+export function makeEnemyShot(kind) {
+  const g = new THREE.Group();
+  if (kind === 'paper') {
+    part(g, new THREE.BoxGeometry(0.4, 0.5, 0.03), '#ffffff', 0, 0, 0, 0.025);
+    redCross(g, 0.26, 0.022);
+    redCross(g, 0.26, -0.022);
+    g.userData.update = q => g.rotation.set(q.t * 7, q.t * 4, 0);
+  } else {
+    const f = flame(g, 0.3, 0.85);
+    g.children[0].position.y = -0.3;
+    g.userData.update = q => f(q.t + q.x);
+  }
+  return bake(g);
+}
+
+export function makeItem(kind) {
+  const g = new THREE.Group(), body = group(g, 0, 0.45, 0);
+  if (kind === 'coffee') {
+    part(body, new THREE.CylinderGeometry(0.25, 0.21, 0.42, 24), '#ffffff');
+    part(body, new THREE.CylinderGeometry(0.215, 0.215, 0.02, 24), '#5b3416', 0, 0.21, 0, 0);
+    part(body, new THREE.TorusGeometry(0.12, 0.035, 8, 20), '#ffffff', 0.29, 0, 0);
+    const logo = emblem(0.13);
+    logo.position.set(0, 0, 0.245);
+    body.add(logo);
+    g.userData.update = it => { body.rotation.y = it.t * 1.6; body.position.y = 0.5 + Math.sin(it.t * 2.5) * 0.08; };
+  } else {
+    // Testat: goldenes Siegel mit Zacken und Bändern
+    body.position.y = 1.5;
+    const s = new THREE.Shape();
+    for (let i = 0; i < 32; i++) { const a = i / 32 * Math.PI * 2, r = i % 2 ? 0.74 : 0.86; s[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r); }
+    part(body, new THREE.ExtrudeGeometry(s, { depth: 0.12, bevelEnabled: false }).translate(0, 0, -0.06), C.gold);
+    for (const k of [-1, 1]) {
+      const logo = emblem(0.56);
+      logo.position.z = k * 0.07;
+      logo.rotation.y = k < 0 ? Math.PI : 0;
+      body.add(logo);
+      part(body, new THREE.BoxGeometry(0.26, 0.95, 0.04), k < 0 ? C.indigo : C.violet, k * 0.26, -1, -0.0, 0.015).rotation.z = k * 0.2;
+    }
+    g.userData.update = it => {
+      g.visible = it.t > 1.4;
+      const k = Math.min(1, Math.max(0, (it.t - 1.4) * 3));
+      g.scale.setScalar(k * (1.3 - k * 0.3) + 0.001);
+      body.rotation.y = Math.sin(it.t * 1.2) * 0.7;
+      body.position.y = 1.6 + Math.sin(it.t * 2) * 0.1;
+    };
+  }
+  return bake(g);
+}
 
 export function makeCheck() {
   const g = new THREE.Group();
