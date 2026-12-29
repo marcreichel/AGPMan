@@ -120,7 +120,21 @@ Mit allen fünf Skills, je 100 Kämpfe: Werfen gewinnt immer und braucht 43 s, D
 
 ### Gegenstände
 
-Compliance-Punkt gibt 10 XP. Kaffee gibt 45 Kapazität. Backup stellt einen Schild wieder her.
+Compliance-Punkt gibt 10 XP und lässt sich je Sitzung einmal einsammeln. Kaffee gibt 45 Kapazität.
+Backup stellt einen Schild wieder her und bleibt liegen, solange alle Schilde voll sind. Beim Betreten
+der Lobby kommen Backups zurück.
+
+### Einrichtung
+
+| Bereich | Aussehen | Musik aus dem Original |
+|---|---|---|
+| Lobby | Fliesen, Teppich mit AGP-Logo, Sofa, Kaffeebar, Uhr mit echter Zeit | Titelmusik |
+| Großraumbüro | Teppichfliesen, Schreibtische, Aktenschränke, Kartons, Fenster zur Skyline | Büro |
+| Archiv | Parkett, Regale voller Ordner, Archivkartons, warmes Licht | Archiv |
+| Arena | Doppelboden, Server-Racks mit blinkenden LEDs, Feuerschein | Boss, danach Rechenzentrum |
+
+Plattformen sind Wolken, schließlich ist das die Cloud. Nach dem Sieg hängt das Testat neben der
+Kaffeebar, wie Kim es verspricht.
 
 ### Level und Skills
 
@@ -153,8 +167,9 @@ Darüber haben wir nicht gesprochen, ich habe das Einfachste gewählt:
 2. **Restliche Gegner und Boss.** Fertig, dazu Kaffee und das Testat.
    Compliance-Punkte und Backups kommen mit dem Büro.
 3. **RPG-Teil**: XP und Level, Skills, NPCs, Quests, Speichern. Fertig zum Ausprobieren, von der ersten
-   Quest bis zum Testat. Der Grundriss des Büros steht, noch als graue Quader.
-4. **Büro einrichten**: Möbel, Böden, Licht, Compliance-Punkte, Backups und die Musik.
+   Quest bis zum Testat.
+4. **Büro einrichten**: Möbel, Böden, Licht, Compliance-Punkte, Backups und die Musik. Fertig zum
+   Ausprobieren.
 5. **Touch-Steuerung** für Handys, falls gewünscht. War bisher nicht besprochen.
 6. **Einmal komplett durchspielen** und veröffentlichen.
 
@@ -162,10 +177,11 @@ Darüber haben wir nicht gesprochen, ich habe das Einfachste gewählt:
 
 - `sim.js`: Physik, Kampf, Gegner, Boss. Kennt Three.js nicht.
 - `rpg.js`: Level, Skills, Quests, alle Gespräche, Spielstand.
-- `rooms.js`: Räume, Gegner und Türen als Koordinaten.
+- `rooms.js`: Räume, Gegner, Türen, Möbel und Wandschmuck als Koordinaten.
+- `decor.js`: Möbel, Böden, Wände, Himmel und Lichtstimmung.
 - `sim.test.mjs`: Tests dazu.
 - `models.js`: AGPMan, Gegner und Haken als 3D-Modelle.
-- `main.js`: Darstellung, Kamera, Eingabe, Menüs, Ton.
+- `main.js`: Darstellung, Kamera, Eingabe, Menüs, Ton und Musik.
 - `vendor/`: Three.js, unverändert aus dem npm-Paket.
 
 ## Starten

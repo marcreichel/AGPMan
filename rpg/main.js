@@ -1,6 +1,7 @@
 // Darstellung, Eingabe und Ton. Die Regeln stehen in sim.js.
 import * as THREE from './vendor/three.module.js';
-import { C, makeCheck, makeEnemy, makeEnemyShot, makeHero, makeItem, makeNpc, makeSign, mat, turn } from './models.js';
+import { C, makeCheck, makeEnemy, makeEnemyShot, makeHero, makeItem, makeNpc, mat, turn } from './models.js';
+import { furnish, makeSky, MOODS } from './decor.js';
 import { freshProgress, LEVELS, levelOf, newsFrom, pointsOf, readSave, saveOf, SKILLS, tracker } from './rpg.js';
 import { createWorld, enterRoom, groundBelow, learn, maxCap, maxLives, npcNear, raycast, step, STEP, T, talk } from './sim.js';
 
@@ -31,10 +32,13 @@ renderer.shadowMap.enabled = true;
 agp.info = renderer.info;
 document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene();
-scene.background = new THREE.Color('#312e81');
-scene.fog = new THREE.Fog('#312e81', 30, 75);
+scene.fog = new THREE.Fog('#2a2058', 40, 95);
+const sky = makeSky();
+scene.add(sky);
 const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 120);
-scene.add(new THREE.HemisphereLight('#e0e7ff', '#4b4a6b', 1.9));
+const hemi = new THREE.HemisphereLight('#e0e7ff', '#4b4a6b', 1.9);
+const fireLight = new THREE.PointLight('#ff8a3c', 0, 16, 1.4);   // Feuerschein des Bosses
+scene.add(hemi, fireLight);
 const sun = new THREE.DirectionalLight('#fff3dc', 2.2);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
@@ -64,15 +68,25 @@ function gridTexture() {
   return t;
 }
 const grid = gridTexture();
-const COLORS = { ground: '#9a9cb0', wall: '#6f7190', block: '#b9a58a', plat: '#8b87e8', door: '#4338ca' };
+const COLORS = { ground: '#9a9cb0', wall: '#6f7190', block: '#b9a58a', plat: '#8b87e8' };
 let roomView = null, walls = [], obstacles = [];
+const closing = [];   // Türen, die gerade nach unten wegfahren
+function openDoors() {
+  for (const w of walls.filter(([s]) => s.kind === 'door' && !world.room.solids.includes(s))) { walls.splice(walls.indexOf(w), 1); closing.push(w[1]); w[1].visible = true; }
+}
 function buildRoom() {
-  if (roomView) { scene.remove(roomView); roomView.traverse(m => { m.geometry?.dispose(); m.material?.map !== grid && m.material?.map?.dispose(); m.material?.dispose(); }); }
+  if (roomView) { scene.remove(roomView); roomView.traverse(m => m.geometry?.dispose()); }
+  closing.length = 0;
+  obstacles = world.room.solids.filter(s => s.kind !== 'wall' && s.kind !== 'npc' && s.kind !== 'door');
+  if (world.room.name === 'office') {
+    ({ view: roomView, walls } = furnish(world.room));
+    scene.add(roomView);
+    return;
+  }
+  // Testraum und Boss-Arena ohne Möbel, nur mit Raster
   scene.add(roomView = new THREE.Group());
   walls = [];
-  obstacles = world.room.solids.filter(s => s.kind !== 'wall' && s.kind !== 'npc' && s.kind !== 'door');
   for (const s of world.room.solids) {
-    if (s.kind === 'npc') continue;
     const w = s.x1 - s.x0, h = s.y1 - s.y0, d = s.z1 - s.z0;
     const geo = new THREE.BoxGeometry(w, h, d), uv = geo.attributes.uv;
     [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]].forEach(([u, v], f) => {
@@ -83,13 +97,7 @@ function buildRoom() {
     m.receiveShadow = true;
     m.castShadow = s.kind === 'block' || s.kind === 'plat';
     roomView.add(m);
-    if (s.kind === 'wall' || s.kind === 'door') walls.push([s, m]);
-  }
-  for (const [text, x, y, z, ry] of world.room.signs || []) {
-    const m = makeSign(text);
-    m.position.set(x, y, z);
-    m.rotation.y = ry;
-    roomView.add(m);
+    if (s.kind === 'wall') walls.push([s, m]);
   }
 }
 buildRoom();
@@ -107,10 +115,10 @@ const bossRing = flat(new THREE.RingGeometry(1.35, 1.6, 40), '#ef4444', 0.9);   
 const target = flat(new THREE.RingGeometry(0.75, 0.88, 32), C.green, 0.9);
 
 // ---------------------------------------------------------------------------
-// Ton: Effekte unverändert aus agpman.js
+// Ton: Effekte und Musik aus agpman.js
 // ---------------------------------------------------------------------------
 let ac = null, muted = false;
-function tone(f0, f1, dur, type = 'square', vol = 0.06, delay = 0) {
+function tone(f0, f1, dur, type = 'square', vol = 0.06, delay = 0, out = null) {
   if (!ac || muted) return;
   const t = ac.currentTime + delay, o = ac.createOscillator(), g = ac.createGain();
   o.type = type;
@@ -119,7 +127,7 @@ function tone(f0, f1, dur, type = 'square', vol = 0.06, delay = 0) {
   g.gain.setValueAtTime(vol, t);
   g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   o.connect(g);
-  g.connect(ac.destination);
+  g.connect(out || ac.destination);
   o.start(t);
   o.stop(t + dur + 0.02);
 }
@@ -138,11 +146,85 @@ const sfx = {
   alarm: () => [880, 660, 880, 660].forEach((f, i) => tone(f, f, 0.14, 'square', 0.04, i * 0.16)),
   bossDown: () => { sfx.boom(); [262, 330, 392, 523, 659, 784, 1046].forEach((f, i) => tone(f, f, 0.18, 'square', 0.05, i * 0.09)); },
   clear: () => [523, 659, 784, 1046, 1318].forEach((f, i) => tone(f, f, 0.2, 'square', 0.045, i * 0.11)),
+  point: () => { tone(1250, 1500, 0.07, 'square', 0.03); tone(1700, 2100, 0.08, 'square', 0.03, 0.06); }, backup: () => sfx.wave(),
   coffee: () => sfx.wave(), learn: () => sfx.wave(), quest: () => sfx.clear(), reward: () => sfx.clear(),
   levelup: () => [523, 784, 1046].forEach((f, i) => tone(f, f * 1.02, 0.18, 'triangle', 0.08, i * 0.09)),
   door: () => { tone(110, 70, 0.5, 'triangle', 0.1); tone(660, 880, 0.12, 'sine', 0.05, 0.35); },
   wave: () => [660, 880, 1100].forEach((f, i) => tone(f, f * 1.05, 0.1, 'triangle', 0.07, i * 0.07)),
 };
+
+// Musik: 16tel-Sequencer mit den Stücken des Originals, je Bereich ein anderes
+const SONGS = {
+  office: { id: 0, bpm: 118, key: 48, chords: [[0, 0], [7, 0], [9, 1], [5, 0]] },                 // Büro: C-Dur
+  arena: { id: 1, bpm: 126, key: 45, arp16: true, chords: [[0, 1], [8, 0], [3, 0], [10, 0]] },    // Rechenzentrum: a-Moll
+  archive: { id: 2, bpm: 100, key: 50, chords: [[0, 1], [5, 1], [7, 0], [0, 1]] },                // Archiv: d-Moll, schleichend
+  boss: { id: 4, bpm: 148, key: 45, arp16: true, chords: [[0, 1], [1, 0], [0, 1], [10, 0]] },
+  lobby: { id: 5, bpm: 56, key: 50, calm: true, chords: [[0, 0], [7, 0], [9, 1], [5, 0]] },       // Titelmusik: lange Flächen
+};
+const hash = i => { const v = Math.sin(i * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); };
+let musicOut = null, noiseBuf = null, song = null, mStep = 0, mNext = 0;
+function note(n, dur, type, vol, t) {
+  const f = 440 * 2 ** ((n - 69) / 12);
+  tone(f, f, dur, type, vol, t - ac.currentTime, musicOut);
+}
+function pad(n, dur, vol, t) {
+  const f = 440 * 2 ** ((n - 69) / 12), g = ac.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(vol, t + dur * 0.35);
+  g.gain.linearRampToValueAtTime(0.0001, t + dur);
+  g.connect(musicOut);
+  for (const d of [-4, 4]) {
+    const o = ac.createOscillator();
+    o.type = 'sine'; o.frequency.value = f; o.detune.value = d;
+    o.connect(g); o.start(t); o.stop(t + dur + 0.05);
+  }
+}
+function hat(t, vol) {
+  if (!noiseBuf) {
+    noiseBuf = ac.createBuffer(1, Math.floor(ac.sampleRate * 0.05), ac.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const src = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  src.buffer = noiseBuf; f.type = 'highpass'; f.frequency.value = 7000;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.04);
+  src.connect(f); f.connect(g); g.connect(musicOut); src.start(t);
+}
+function music() {
+  const want = !ac || muted || mode === 'menu' ? null : world.boss?.alive && world.boss.area === world.area ? 'boss' : SONGS[world.area] ? world.area : 'office';
+  if (want !== song) {   // noch klingende Noten des alten Stücks sofort abschneiden
+    song = want; mStep = 0;
+    if (musicOut) { musicOut.disconnect(); musicOut = null; }
+    if (ac) mNext = ac.currentTime + 0.05;
+  }
+  if (!song) return;
+  if (!musicOut) { musicOut = ac.createGain(); musicOut.gain.value = 2; musicOut.connect(ac.destination); }
+  const S = SONGS[song], sp = 60 / S.bpm / 4;
+  if (mNext < ac.currentTime) mNext = ac.currentTime + 0.02;   // nach Hängern nicht nachholen
+  while (mNext < ac.currentTime + 0.12) {
+    const bar = Math.floor(mStep / 16), st = mStep % 16, [r, minor] = S.chords[bar % 4];
+    const root = S.key + r, tones = [0, minor ? 3 : 4, 7];
+    if (S.calm) {
+      if (st === 0) {
+        pad(root - 12, sp * 20, 0.045, mNext);
+        for (const iv of [0, tones[1], 7, 14]) pad(root + iv, sp * 20, 0.011, mNext);
+      }
+      const seed = 500 + (bar % 4) * 2 + st / 8;
+      if (st % 8 === 0 && hash(seed) > 0.35) pad(root + 12 + [tones[1], 7, 14, 12][Math.floor(hash(seed + 50) * 4)], sp * 16, 0.02, mNext + sp * 2);
+    } else {
+      if (st % 4 === 0) tone(150, 45, 0.12, 'sine', 0.12, mNext - ac.currentTime, musicOut);
+      if (st % 4 === 2) hat(mNext, 0.035);
+      if (st % 2 === 0) note(root - 12 + (st % 4 === 2 ? 12 : 0), sp * 1.8, 'triangle', 0.1, mNext);
+      if (S.arp16 || st % 2 === 0) note(root + 12 + tones[(st >> (S.arp16 ? 0 : 1)) % 3], sp * 0.9, 'square', 0.012, mNext);
+      const seed = S.id * 100 + (bar % 2) * 8 + st / 2;
+      if (st % 2 === 0 && hash(seed) > 0.4) {
+        const n = root + 24 + tones[Math.floor(hash(seed + 50) * 3)] + (hash(seed + 60) > 0.75 ? 12 : 0);
+        note(n, sp * (hash(seed + 70) > 0.6 ? 3.5 : 1.7), 'square', 0.022, mNext);
+      }
+    }
+    mStep++; mNext += sp;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Effekte
@@ -178,6 +260,7 @@ function banner(text) {
   el.classList.add('show');
 }
 const FX = {
+  point: e => burst(e, 6, C.gold, 3), backup: e => burst(e, 12, C.indigoL, 4),
   jump: e => burst(e, 5, C.indigoL, 2), land: e => burst(e, 6, C.indigoLL, 2.5), puff: e => burst(e, 5, C.green, 3.5),
   hurt: e => burst(e, 12, '#f87171', 6),
   stomp: e => { burst(e, 10, '#ffffff', 7); burst(e, 8, ENEMY_COLORS[e.kind] || '#ffffff', 5); },
@@ -187,7 +270,7 @@ const FX = {
   bossDown: e => { shake = 0.6; for (const c of [C.gold, '#ffffff', '#f97316']) burst(e, 18, c, 11); },
   clear: e => { burst(e, 30, C.gold, 8); finish(); },
   levelup: e => burst(e, 24, C.gold, 7), reward: e => burst(e, 14, C.green, 6),
-  door: () => buildRoom(), area: e => banner(e.text), alarm: () => $('area').classList.remove('show'),
+  door: openDoors, area: e => banner(e.text), alarm: () => $('area').classList.remove('show'),
 };
 FX.zap = FX.stomp;
 function updateFx(dt) {
@@ -411,7 +494,7 @@ function dropUnseen() {
   }
 }
 
-const eye = new THREE.Vector3(), focus = new THREE.Vector3(world.P.x, 1.5, world.P.z);
+const tint = new THREE.Color(), eye = new THREE.Vector3(), focus = new THREE.Vector3(world.P.x, 1.5, world.P.z);
 let camDist = 7, hud = '';
 function draw(dt, mix) {
   const P = world.P, t = world.time;
@@ -445,7 +528,12 @@ function draw(dt, mix) {
     v.position.y += q.h / 2;
     v.userData.update(q);
   }
-  for (const it of world.items) syncView(it, () => makeItem(it.kind)).userData.update(it);
+  for (const it of world.items) {
+    const v = syncView(it, () => makeItem(it.kind));
+    v.visible = true;
+    v.userData.update(it);
+    if (it.kind === 'point' && v.position.distanceToSquared(camera.position) < 9) v.visible = false;   // nicht riesig vor der Linse
+  }
   const news = newsFrom(world);
   for (const n of world.room.npcs || []) syncView(n, () => makeNpc(n.id)).userData.update(n, P, performance.now() / 1000, news === n.id);
   target.visible = false;
@@ -472,7 +560,22 @@ function draw(dt, mix) {
   shake = Math.max(0, shake - dt);
   if (shake) camera.position.add(eye.set(Math.sin(t * 71), Math.sin(t * 83), Math.sin(t * 97)).multiplyScalar(shake * 0.5));
   // Zimmerwände halten die Kamera nicht auf, sondern verschwinden, solange sie die Sicht verdecken
-  for (const [s, m] of walls) m.visible = raycast([s], focus, back, camDist + 0.5) === camDist + 0.5;
+  // Türstürze stören schon, wenn die Kamera nur in ihrer Nähe ist.
+  const cam = camera.position;
+  for (const [s, m] of walls) {
+    const beam = s.y0 > 0 && Math.max(s.x0 - cam.x, cam.x - s.x1, s.z0 - cam.z, cam.z - s.z1) < 3;
+    m.visible = !beam && raycast([s], focus, back, camDist + 0.5) === camDist + 0.5;
+  }
+
+  // Licht des Bereichs, weich übergeblendet
+  const mood = MOODS[world.area] || MOODS.lobby, k = 1 - Math.exp(-dt * 2.5);
+  hemi.color.lerp(tint.set(mood[0]), k); hemi.groundColor.lerp(tint.set(mood[1]), k); hemi.intensity += (mood[2] - hemi.intensity) * k;
+  sun.color.lerp(tint.set(mood[3]), k); sun.intensity += (mood[4] - sun.intensity) * k;
+  fireLight.intensity = boss?.alive && boss.area === world.area ? 60 + Math.sin(t * 13) * 12 : 0;
+  if (fireLight.intensity) fireLight.position.set(boss.x, boss.y + 2, boss.z);
+  sky.position.copy(camera.position);
+  roomView.userData.update?.(performance.now() / 1000, world);
+  for (const g of closing) if (g.position.y > -4.2) g.position.y -= dt * 3; else g.visible = false;
 
   sun.position.set(at.x + 9, at.y + 26, at.z + 7);
   sun.target.position.set(at.x, at.y, at.z);
@@ -524,6 +627,7 @@ function frame(now) {
     if (e.text && e.type !== 'area') popup(e, e.text, e.type === 'hurt' ? '#fca5a5' : e.type === 'empty' ? C.indigoL : null);
   }
   autosave();
+  music();
   draw(playing ? dt : 0, playing ? acc / STEP : 1);
 }
 requestAnimationFrame(frame);

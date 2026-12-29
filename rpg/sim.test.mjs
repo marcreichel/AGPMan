@@ -218,7 +218,19 @@ const tests = {
       assert.ok(e.area, e.kind + ' ohne Bereich'); assert.ok(!inside(e, e.r, e.h), `${e.kind} steckt fest bei ${e.x}/${e.z}`);
       if (e.kind !== 'vuln') assert.ok(stands(e.x, e.y, e.z), e.kind + ' ohne Boden');
     }
-    for (const [x, y, z] of w.room.coffee) assert.ok(stands(x, y, z), `Kaffee schwebt bei ${x}/${z}`);
+    for (const [x, y, z] of [...w.room.coffee, ...w.room.backups]) assert.ok(stands(x, y, z), `Kaffee oder Backup schwebt bei ${x}/${z}`);
+    for (const it of w.items) assert.ok(!inside(it, 0.3, 0.8), `${it.kind} steckt fest bei ${it.x}/${it.y}/${it.z}`);
+    const top = Math.max(...w.room.points.map(p => p[1])); assert.ok(top <= 5);
+  },
+  'Compliance-Punkte zählen einmal, Backups nur bei fehlendem Schild'() {
+    const w = createWorld(rnd, 'office', freshProgress()), n = w.items.length;
+    place(w, 0, 1); step(w, input()); assert.equal(w.xp, 10); assert.equal(w.items.length, n - 1);
+    const [x, y, z] = w.room.backups[0];
+    const left = () => w.items.filter(it => it.kind === 'backup').length;
+    place(w, x, z, y); step(w, input()); assert.equal(left(), w.room.backups.length);
+    w.P.lives = 1; step(w, input()); assert.equal(w.P.lives, 2);
+    w.P.lives = 1; w.P.y = -9; step(w, input());              // Niederlage: Punkt bleibt weg, Backup ist wieder da
+    assert.equal(left(), w.room.backups.length); assert.ok(!w.items.some(it => it.kind === 'point' && it.x === 0));
   },
   'Türen: anfangs zu, später führen alle Wege in ihren Bereich'() {
     for (const [dir, area] of [[{ x: -1 }, 'office'], [{ x: 1 }, 'archive'], [{ z: -1 }, 'arena']]) {

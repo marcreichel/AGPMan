@@ -39,20 +39,22 @@ function merge(list, material) {
   g.setIndex(idx);
   return new THREE.Mesh(g, material);
 }
-function bake(root) {
+// deep: auch Untergruppen einschmelzen, für Möbel, an denen sich nichts bewegt
+export function bake(root, deep = false) {
   const groups = [];
-  root.traverse(o => { if (!o.isMesh) groups.push(o); });
+  if (deep) groups.push(root); else root.traverse(o => { if (!o.isMesh) groups.push(o); });
   for (const g of groups) {
     const body = [], line = [], fixed = c => c.isMesh && !c.userData.keep && flatMats.has(c.material);
     (function collect(o, m) {
-      for (const c of o.children.filter(fixed)) {
+      for (const c of o.children) {
+        if (!fixed(c) && !(deep && !c.isMesh)) continue;
         c.updateMatrix();
         const at = m.clone().multiply(c.matrix);
-        (c.material === outlineMat ? line : body).push([c, at]);
+        if (c.isMesh) (c.material === outlineMat ? line : body).push([c, at]);
         collect(c, at);
       }
     })(g, new THREE.Matrix4());
-    g.remove(...g.children.filter(fixed));
+    for (const [c] of body.concat(line)) c.removeFromParent();
     if (body.length) { const b = merge(body, bakedMat); b.castShadow = true; g.add(b); }
     if (line.length) g.add(merge(line, outlineMat));
   }
@@ -60,7 +62,7 @@ function bake(root) {
 }
 
 // Mesh mit dunklem Umriss: dieselbe Form, entlang der Normalen aufgeblasen und von innen gezeichnet
-function part(parent, geo, color, x = 0, y = 0, z = 0, outline = 0.018) {
+export function part(parent, geo, color, x = 0, y = 0, z = 0, outline = 0.018) {
   const m = new THREE.Mesh(geo, mat(color));
   m.position.set(x, y, z);
   m.castShadow = true;
@@ -72,8 +74,8 @@ function part(parent, geo, color, x = 0, y = 0, z = 0, outline = 0.018) {
   parent.add(m);
   return m;
 }
-const sphere = (r, sx = 1, sy = 1, sz = 1) => new THREE.SphereGeometry(r, 20, 14).scale(sx, sy, sz);
-const group = (parent, x, y, z) => { const g = new THREE.Group(); g.position.set(x, y, z); parent.add(g); return g; };
+export const sphere = (r, sx = 1, sy = 1, sz = 1) => new THREE.SphereGeometry(r, 20, 14).scale(sx, sy, sz);
+export const group = (parent, x, y, z) => { const g = new THREE.Group(); g.position.set(x, y, z); parent.add(g); return g; };
 
 // Arm oder Bein: zwei Segmente mit Gelenk, hängt vom Ursprung nach unten
 function limb(parent, x, y, z, l1, l2, r1, r2, color) {
@@ -86,7 +88,7 @@ function limb(parent, x, y, z, l1, l2, r1, r2, color) {
   return { end, pose(a1, a2) { a.rotation.x = -a1; b.rotation.x = a1 - a2; } };
 }
 
-function canvasMat(w, h, paint) {
+export function canvasMat(w, h, paint) {
   const cv = document.createElement('canvas');
   cv.width = w; cv.height = h;
   paint(cv.getContext('2d'));
@@ -97,7 +99,7 @@ function canvasMat(w, h, paint) {
 }
 // AGP-Logo im weißen Kreis, für die Brust und das Testat
 let logoMat = null;
-const emblem = radius => new THREE.Mesh(new THREE.CircleGeometry(radius, 32), logoMat ??= canvasMat(256, 256, c => {
+export const emblem = radius => new THREE.Mesh(new THREE.CircleGeometry(radius, 32), logoMat ??= canvasMat(256, 256, c => {
   c.fillStyle = '#ffffff';
   c.beginPath(); c.arc(128, 128, 128, 0, Math.PI * 2); c.fill();
   c.translate(128, 128); c.scale(6.6, 6.6); c.translate(-43.6, -72.4);
@@ -416,7 +418,27 @@ export function makeEnemyShot(kind) {
 
 export function makeItem(kind) {
   const g = new THREE.Group(), body = group(g, 0, 0.45, 0);
-  if (kind === 'coffee') {
+  if (kind === 'point') {
+    part(body, new THREE.CylinderGeometry(0.27, 0.27, 0.07, 24).rotateX(Math.PI / 2), C.gold);
+    part(body, new THREE.TorusGeometry(0.25, 0.028, 6, 24), '#ca8a04', 0, 0, 0, 0);
+    for (const k of [0, Math.PI]) {
+      const c = makeCheck();
+      c.scale.setScalar(0.68); c.rotation.y = k; c.position.set(0, -0.01, Math.cos(k) * 0.045);
+      body.add(c);
+    }
+    bake(g, true);                                              // ein Stück, es sind viele davon
+    g.userData.update = it => { g.rotation.y = it.t * 2.4; g.position.y += Math.sin(it.t * 2.5) * 0.06; };
+    return g;
+  }
+  if (kind === 'backup') {
+    // 3,5-Zoll-Diskette
+    part(body, new THREE.BoxGeometry(0.52, 0.52, 0.07), C.indigo);
+    part(body, new THREE.BoxGeometry(0.26, 0.17, 0.09), '#cbd5e1', 0.03, 0.17, 0, 0);
+    part(body, new THREE.BoxGeometry(0.06, 0.11, 0.1), C.indigoDD, 0.08, 0.17, 0, 0);
+    part(body, new THREE.BoxGeometry(0.36, 0.22, 0.085), '#f8fafc', 0, -0.12, 0, 0);
+    for (const y of [-0.08, -0.14]) part(body, new THREE.BoxGeometry(0.26, 0.02, 0.09), C.indigoL, 0, y, 0, 0);
+    g.userData.update = it => { body.rotation.y = Math.sin(it.t * 1.5) * 0.9; body.position.y = 0.5 + Math.sin(it.t * 2) * 0.08; };
+  } else if (kind === 'coffee') {
     part(body, new THREE.CylinderGeometry(0.25, 0.21, 0.42, 24), '#ffffff');
     part(body, new THREE.CylinderGeometry(0.215, 0.215, 0.02, 24), '#5b3416', 0, 0.21, 0, 0);
     part(body, new THREE.TorusGeometry(0.12, 0.035, 8, 20), '#ffffff', 0.29, 0, 0);

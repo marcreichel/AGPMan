@@ -42,6 +42,7 @@ export function createWorld(rnd = Math.random, room = 'test', progress = null) {
 export function enterRoom(w, name, progress = null) {
   if (progress || !w.skills) Object.assign(w, freshProgress(), progress);
   w.room = ROOMS[name]();
+  w.collected = new Set();   // Compliance-Punkte gibt es je Sitzung einmal
   w.room.solids = w.room.solids.filter(s => !(s.need <= w.stage));
   reset(w);
 }
@@ -58,6 +59,7 @@ function reset(w) {
   w.done = false;
   w.enemies = [];
   w.boss = null;
+  (w.room.points || []).forEach(([x, y, z], id) => { if (!w.collected.has(id)) w.items.push({ kind: 'point', id, x, y, z, h: 0.9, t: id * 0.4 }); });
   spawn(w);
   enterArea(w, areaAt(w, s.x, s.z));
 }
@@ -98,6 +100,9 @@ function spawn(w) {
     };
     w.enemies.push(e);
     if (kind === 'boss') w.boss = e;
+  }
+  for (const [x, y, z] of w.room.backups || []) {
+    if (!w.items.some(it => it.kind === 'backup' && it.x === x)) w.items.push({ kind: 'backup', x, y, z, h: 0.9, t: x });
   }
   w.waveT = 0;
 }
@@ -520,7 +525,17 @@ function updateItems(w, dt) {
   for (const it of w.items) {
     it.t += dt;
     if (Math.abs(it.x - P.x) > 0.95 || Math.abs(it.z - P.z) > 0.95 || P.y > it.y + it.h || P.y + P.h < it.y) continue;
-    if (it.kind === 'coffee') {
+    if (it.kind === 'point') {
+      it.taken = true;
+      w.collected.add(it.id);
+      emit(w, 'point', it);
+      gainXp(w, 10);
+    } else if (it.kind === 'backup') {
+      if (P.lives >= maxLives(w)) continue;   // bleibt liegen, bis man es braucht
+      it.taken = true;
+      P.lives++;
+      emit(w, 'backup', it, { text: 'Backup! +1 Schild' });
+    } else if (it.kind === 'coffee') {
       it.taken = true;
       P.cap = Math.min(maxCap(w), P.cap + T.coffee);
       emit(w, 'coffee', it, { text: 'Kaffee! +Kapazität' });
