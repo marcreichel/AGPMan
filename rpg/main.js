@@ -26,8 +26,12 @@ window.agp = { world, T, start };
 // ---------------------------------------------------------------------------
 // Szene
 // ---------------------------------------------------------------------------
+// Handy oder Tablet? Ändert sich, sobald jemand den Bildschirm berührt.
+let touch = matchMedia('(pointer: coarse)').matches;
+document.body.classList.toggle('touch', touch);
+
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+renderer.setPixelRatio(Math.min(touch ? 1.5 : 2, devicePixelRatio));
 renderer.shadowMap.enabled = true;
 agp.info = renderer.info;
 document.body.prepend(renderer.domElement);
@@ -49,6 +53,8 @@ scene.add(sun, sun.target);
 function resize() {
   renderer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight;
+  // hochkant sonst zu schmal: waagrecht mindestens 48 Grad zeigen, senkrecht höchstens 88
+  camera.fov = Math.min(88, Math.max(60, 2 * Math.atan(Math.tan(Math.PI * 24 / 180) / camera.aspect) * 180 / Math.PI));
   camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize);
@@ -303,6 +309,7 @@ function setMode(next) {
   mode = next;
   playing = next === 'play';
   keys.clear();
+  releaseTouch();
   inp.jumpPressed = inp.shootPressed = false;
   for (const id of ['menu', 'talk', 'skills']) $(id).hidden = id !== next;
   if (playing) {
@@ -310,7 +317,7 @@ function setMode(next) {
     $('hud').hidden = false;
     document.activeElement?.blur();
     lock();
-  } else if (next !== 'talk') document.exitPointerLock();
+  } else if (next !== 'talk') document.exitPointerLock?.();   // gibt es auf dem iPhone nicht
 }
 function sound() {
   ac ??= new AudioContext();
@@ -337,6 +344,11 @@ function start(room, fresh = null) {
   prev = { ...world.P };
   setMode('play');
 }
+function toggleSound() {
+  muted = !muted;
+  $('snd').textContent = muted ? 'Ton: aus' : 'Ton: an';
+}
+$('snd').onclick = toggleSound;
 $('go').onclick = () => { sound(); setMode('play'); };
 $('new').onclick = () => {
   // überschreibt den Spielstand, deshalb zweimal drücken
@@ -360,7 +372,7 @@ function openTalk() {
 function nextLine() {
   if (!lines.length) { setMode('play'); return; }
   $('line').textContent = lines.shift();
-  $('more').textContent = lines.length ? 'Weiter: E' : 'Alles klar: E';
+  $('more').textContent = (lines.length ? 'Weiter' : 'Alles klar') + (touch ? '' : ': E');
   tone(520, 560, 0.05, 'triangle', 0.04);
 }
 $('talk').onclick = nextLine;
@@ -393,9 +405,10 @@ $('back').onclick = () => setMode('play');
 
 // Klappt nicht immer sofort, etwa direkt nach Esc. Dann dreht die Kamera bei gedrückter rechter Maustaste,
 // und der nächste Klick versucht es erneut.
-function lock() { canvas.requestPointerLock()?.catch?.(() => {}); }
+function lock() { if (!touch) canvas.requestPointerLock?.()?.catch?.(() => {}); }
 document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && playing) openMenu(); });
 addEventListener('blur', () => { if (playing) openMenu(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && playing) openMenu(); });
 
 // Pfeiltasten und Steuerkreuz wandern durch die Knöpfe des offenen Fensters
 function moveFocus(by) {
@@ -414,7 +427,7 @@ addEventListener('keydown', e => {
     e.preventDefault();
     return;
   }
-  if (e.code === 'KeyM' && !e.repeat) muted = !muted;
+  if (e.code === 'KeyM' && !e.repeat) toggleSound();
   if ((e.code === 'KeyP' || (e.code === 'Escape' && (playing || mode === 'skills'))) && !e.repeat) { togglePause(); return; }
   if (!playing) {
     const by = { ArrowDown: 1, ArrowUp: -1 }[e.code];
@@ -431,7 +444,7 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => keys.delete(e.code));
 canvas.addEventListener('mousedown', e => {
-  if (!playing) return;
+  if (!playing || performance.now() - lastTouch < 800) return;   // Browser schicken nach einer Berührung noch Mausklicks hinterher
   if (e.button === 0) inp.shootPressed = true;
   if (!document.pointerLockElement) lock();
 });
@@ -442,11 +455,68 @@ addEventListener('mousemove', e => {
 });
 function look(dx, dy) { yaw -= dx; pitch = clamp(pitch + dy, -0.35, 1.25); }
 
+// Touch: linke Seite Stick, wo der Daumen aufsetzt, rechte Seite dreht die Kamera, dazu Knöpfe
+let stick = null, lookAt = null, jumpHeld = false, lastTouch = -1e9;
+const STICK = 52;   // Ausschlag in Pixeln
+function releaseTouch() {
+  stick = lookAt = null;
+  jumpHeld = false;
+  $('stick').hidden = true;
+  for (const b of document.querySelectorAll('#touch .down')) b.classList.remove('down');
+}
+addEventListener('pointerdown', e => {
+  if (e.pointerType !== 'touch') return;
+  lastTouch = performance.now();
+  if (!touch) { touch = true; document.body.classList.add('touch'); hud = ''; }
+}, true);
+canvas.addEventListener('pointerdown', e => {
+  if (e.pointerType !== 'touch' || !playing) return;
+  e.preventDefault();
+  if (e.clientX < innerWidth * 0.45) {
+    if (stick) return;
+    stick = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: 0, y: 0 };
+    $('stick').hidden = false;
+    $('stick').style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
+    $('knob').style.transform = '';
+  } else if (!lookAt) lookAt = { id: e.pointerId, x: e.clientX, y: e.clientY };
+});
+addEventListener('pointermove', e => {
+  if (stick?.id === e.pointerId) {
+    const dx = e.clientX - stick.x0, dy = e.clientY - stick.y0, k = Math.min(1, STICK / (Math.hypot(dx, dy) || 1));
+    $('knob').style.transform = `translate(${dx * k}px, ${dy * k}px)`;
+    stick.x = dx * k / STICK; stick.y = dy * k / STICK;
+    if (Math.hypot(stick.x, stick.y) < 0.15) stick.x = stick.y = 0;
+  } else if (lookAt?.id === e.pointerId) {
+    look((e.clientX - lookAt.x) * 0.0065, (e.clientY - lookAt.y) * 0.005);
+    lookAt.x = e.clientX; lookAt.y = e.clientY;
+  }
+});
+for (const type of ['pointerup', 'pointercancel']) addEventListener(type, e => {
+  if (stick?.id === e.pointerId) { stick = null; $('stick').hidden = true; }
+  if (lookAt?.id === e.pointerId) lookAt = null;
+});
+// Reagieren beim Aufsetzen, nicht erst beim Loslassen. Springen: länger halten = höher
+function touchButton(id, down, up) {
+  const b = $(id);
+  b.addEventListener('pointerdown', e => { e.preventDefault(); if (!playing) return; b.classList.add('down'); down(); });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(type, () => { b.classList.remove('down'); up?.(); });
+  b.addEventListener('contextmenu', e => e.preventDefault());
+}
+touchButton('tJump', () => { inp.jumpPressed = jumpHeld = true; }, () => { jumpHeld = false; });
+touchButton('tShoot', () => { inp.shootPressed = true; });
+$('tPause').onclick = () => openMenu();
+$('prompt').onclick = openTalk;
+$('hint').onclick = $('xpbox').onclick = () => { if (playing) openSkills(); };
+
 const padWas = {};
 function readInput(dt) {
   const k = (...c) => c.some(x => keys.has(x)) ? 1 : 0;
   let rx = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft'), fw = k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown');
-  inp.jump = keys.has('Space');
+  inp.jump = keys.has('Space') || jumpHeld;
+  if (stick && playing) {
+    rx += stick.x; fw -= stick.y;
+    if (!lookAt) look(stick.x * 1.3 * dt, 0);   // Kamera schwenkt beim Laufen zur Seite mit, spart den zweiten Daumen
+  }
   const pad = [...navigator.getGamepads()].find(p => p?.connected && p.mapping === 'standard');
   if (pad) {
     const dead = v => Math.abs(v) < 0.15 ? 0 : v;
@@ -562,9 +632,15 @@ function draw(dt, mix) {
   // Zimmerwände halten die Kamera nicht auf, sondern verschwinden, solange sie die Sicht verdecken
   // Türstürze stören schon, wenn die Kamera nur in ihrer Nähe ist.
   const cam = camera.position;
+  // Sicht auf beide Schultern und die Mitte prüfen, sonst schneidet eine Wandkante AGPMan halb ab
+  const sight = [-0.38, 0, 0.38].map(o => {
+    const from = { x: focus.x + Math.cos(yaw) * o, y: focus.y, z: focus.z - Math.sin(yaw) * o };
+    const d = { x: cam.x - from.x, y: cam.y - from.y, z: cam.z - from.z }, l = Math.hypot(d.x, d.y, d.z) || 1;
+    return [from, { x: d.x / l, y: d.y / l, z: d.z / l }, l + 0.5];
+  });
   for (const [s, m] of walls) {
     const beam = s.y0 > 0 && Math.max(s.x0 - cam.x, cam.x - s.x1, s.z0 - cam.z, cam.z - s.z1) < 3;
-    m.visible = !beam && raycast([s], focus, back, camDist + 0.5) === camDist + 0.5;
+    m.visible = !beam && sight.every(([from, dir, l]) => raycast([s], from, dir, l) === l);
   }
 
   // Licht des Bereichs, weich übergeblendet
@@ -591,7 +667,8 @@ function draw(dt, mix) {
     $('xp').textContent = next ? `${world.xp} / ${next} XP` : `${world.xp} XP`;
     $('xpfill').style.transform = `scaleX(${next ? (world.xp - from) / (next - from) : 1})`;
     $('hint').hidden = points < 1;
-    $('hint').textContent = (points === 1 ? '1 Skillpunkt' : points + ' Skillpunkte') + ': Tab';
+    $('hint').textContent = (points === 1 ? '1 Skillpunkt' : points + ' Skillpunkte') + (touch ? ' vergeben' : ': Tab');
+    $('prompt').textContent = touch ? 'Reden' : 'E: Reden';
     $('quest').replaceChildren(...[quest.title, ...quest.lines].map((text, i) => {
       const el = document.createElement(i ? 'div' : 'b');
       el.textContent = text;
@@ -602,6 +679,7 @@ function draw(dt, mix) {
   $('cap').style.transform = `scaleX(${P.cap / maxCap(world)})`;
   $('cap').classList.toggle('low', P.cap < 30);
   $('prompt').hidden = !playing || !npcNear(world);
+  $('touch').hidden = !playing;
   const fight = boss?.alive && boss.area === world.area;
   $('bossbar').hidden = !fight;
   if (fight) $('bosshp').style.transform = `scaleX(${boss.hp / boss.maxHp})`;

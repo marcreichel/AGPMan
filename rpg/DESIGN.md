@@ -20,7 +20,7 @@ Stand: 29.12.2026. Ein 3D-Rollenspiel mit den Mechaniken des Browser-Spiels, geb
 | Ton | Synthesizer aus dem Original: Effekte, Büro- und Boss-Musik |
 | Code | JavaScript. Regeln getrennt von der Grafik, damit Tests in Node laufen |
 | Sprache | Deutsch |
-| Steuerung | Tastatur und Maus, dazu Gamepad |
+| Steuerung | Tastatur und Maus, Gamepad, Touch |
 | Ausgabe | Webseite, später neben dem Original auf GitHub Pages unter `/rpg/` |
 | Repo | Branch `3d-rpg`, Ordner `rpg/` |
 
@@ -43,15 +43,16 @@ dann wieder, der Boss beginnt von vorn. Gegner verlassen ihren Bereich nicht.
 
 ## Steuerung
 
-| Aktion | Tastatur und Maus | Gamepad |
-|---|---|---|
-| Laufen | WASD | linker Stick |
-| Kamera | Maus | rechter Stick |
-| Springen (halten = höher) | Leertaste | unterer Knopf |
-| Haken werfen | linke Maustaste, X | linker Knopf |
-| Reden | E | oberer Knopf |
-| Skills | Tab | Select |
-| Pause | Esc, P | Start |
+| Aktion | Tastatur und Maus | Gamepad | Handy |
+|---|---|---|---|
+| Laufen | WASD, Pfeiltasten | linker Stick | Daumen links aufsetzen und ziehen |
+| Kamera | Maus | rechter Stick | rechts wischen, schwenkt beim Laufen von selbst mit |
+| Springen (halten = höher) | Leertaste | unterer Knopf | blauer Knopf |
+| Haken werfen | linke Maustaste, X | linker Knopf | grüner Knopf |
+| Reden | E | oberer Knopf | "Reden" antippen |
+| Skills | Tab | Select | Level oben rechts antippen |
+| Pause | Esc, P | Start | Pause-Knopf oben |
+| Ton | M | im Menü | im Menü |
 
 ## Werte
 
@@ -170,7 +171,7 @@ Darüber haben wir nicht gesprochen, ich habe das Einfachste gewählt:
    Quest bis zum Testat.
 4. **Büro einrichten**: Möbel, Böden, Licht, Compliance-Punkte, Backups und die Musik. Fertig zum
    Ausprobieren.
-5. **Touch-Steuerung** für Handys, falls gewünscht. War bisher nicht besprochen.
+5. **Touch-Steuerung** für Handys, quer und hochkant. Fertig zum Ausprobieren.
 6. **Einmal komplett durchspielen** und veröffentlichen.
 
 ## Dateien
@@ -195,6 +196,9 @@ die Datei reicht hier nicht, weil Browser JavaScript-Module nur von einem Webser
 ```sh
 python3 -m http.server
 ```
+
+Zum Ausprobieren auf dem Handy müssen beide Geräte im selben WLAN sein. Die Adresse des Macs zeigt
+`ipconfig getifaddr en0`, auf dem Handy dann `http://<Adresse>:8000/rpg/` öffnen.
 
 Tests:
 
