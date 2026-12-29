@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1e1b4b">
-<title>AGPMan RPG – Testraum</title>
+<title>AGPMan RPG</title>
 <style>
   html, body { margin: 0; height: 100%; background: #1e1b4b; overflow: hidden; }
   body { font: 16px/1.45 -apple-system, system-ui, sans-serif; color: #e0e7ff; user-select: none; -webkit-user-select: none; }
@@ -16,7 +16,24 @@
   #bar { width: 170px; height: 10px; margin-top: 6px; border-radius: 5px; background: rgba(165, 180, 252, .25); overflow: hidden; }
   #cap { height: 100%; background: #22c55e; transform-origin: left; }
   #cap.low { background: #f97316; }
-  #xp { position: absolute; right: 20px; top: 18px; padding: 8px 14px; border-radius: 14px; background: rgba(30, 27, 75, .72); color: #fef08a; font-weight: 700; }
+  #side { position: absolute; right: 20px; top: 18px; width: 250px; }
+  #side > div { padding: 10px 14px; border-radius: 14px; background: rgba(30, 27, 75, .72); margin-bottom: 8px; }
+  #level { font-weight: 800; color: #fff; }
+  #xp { float: right; color: #fef08a; font-weight: 700; }
+  #xpbar { height: 6px; margin-top: 6px; border-radius: 3px; background: rgba(165, 180, 252, .25); overflow: hidden; }
+  #xpfill { height: 100%; background: #facc15; transform-origin: left; }
+  #side #hint { background: #facc15; color: #1e1b4b; font-weight: 800; }
+  #quest { font-size: 15px; }
+  #quest b { color: #fff; }
+  #prompt { position: absolute; left: 50%; bottom: 22%; transform: translateX(-50%); padding: 8px 16px; border-radius: 12px; background: rgba(30, 27, 75, .85); font-weight: 700; color: #fff; }
+  #area { position: absolute; left: 0; right: 0; top: 12%; text-align: center; font-size: 40px; font-weight: 800; color: #fff; text-shadow: 0 2px 8px #1e1b4b; opacity: 0; }
+  #area.show { animation: area 2.4s; }
+  @keyframes area { 0% { opacity: 0; } 15%, 70% { opacity: 1; } 100% { opacity: 0; } }
+  #talk { position: fixed; left: 50%; bottom: 30px; width: min(680px, calc(100vw - 88px)); transform: translateX(-50%); padding: 18px 24px; border-radius: 18px; background: rgba(30, 27, 75, .95); border: 2px solid #4f46e5; cursor: pointer; }
+  #who { font-weight: 800; font-size: 19px; color: #fff; }
+  #role { color: #a5b4fc; margin-left: 8px; }
+  #line { margin: 6px 0 8px; font-size: 18px; min-height: 2.9em; color: #e0e7ff; }
+  #more { text-align: right; color: #facc15; font-weight: 700; }
   .pop { position: absolute; left: 0; top: 0; font-weight: 800; font-size: 19px; color: #fef08a; white-space: nowrap;
          text-shadow: 0 0 4px #1e1b4b, 0 2px 0 #1e1b4b, 0 -1px 0 #1e1b4b, 1px 0 0 #1e1b4b, -1px 0 0 #1e1b4b; }
   #bossbar { position: absolute; left: 50%; bottom: 26px; width: min(520px, 70vw); transform: translateX(-50%); text-align: center; font-weight: 800; color: #fff; text-shadow: 0 1px 4px #1e1b4b; }
@@ -25,14 +42,19 @@
   #intro { position: absolute; left: 0; right: 0; top: 7%; text-align: center; font-size: 22px; font-weight: 700; color: #fed7aa; text-shadow: 0 2px 8px #1e1b4b; }
   #intro b { display: block; font-size: 52px; line-height: 1.15; color: #fff; }
   #hud [hidden] { display: none; }
-  #menu { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(30, 27, 75, .55); }
-  #menu[hidden] { display: none; }
-  #card { max-width: 27em; padding: 26px 32px; border-radius: 20px; background: rgba(30, 27, 75, .93); text-align: center; }
+  #menu, #skills { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(30, 27, 75, .55); }
+  #menu[hidden], #skills[hidden], #talk[hidden] { display: none; }
+  .card { max-width: 27em; padding: 26px 32px; border-radius: 20px; background: rgba(30, 27, 75, .93); text-align: center; }
   h1 { margin: 0 0 4px; font-size: 30px; color: #fff; }
   p { margin: 0 0 16px; color: #a5b4fc; }
   dl { display: grid; grid-template-columns: auto auto; gap: 6px 18px; margin: 0 0 20px; text-align: left; }
   dt { color: #a5b4fc; } dd { margin: 0; }
   button { font: inherit; font-weight: 700; font-size: 18px; color: #fff; background: #4f46e5; border: 0; border-radius: 12px; padding: 11px 28px; margin: 0 4px 8px; cursor: pointer; }
+  .skill { display: block; width: 100%; text-align: left; background: #312e81; padding: 10px 16px; font-size: 16px; }
+  .skill span { display: block; font-weight: 400; color: #c7d2fe; }
+  .skill[aria-disabled=true] { opacity: .55; cursor: default; }
+  .skill.has { opacity: 1; background: #166534; }
+  #list { margin-bottom: 10px; }
   button[hidden] { display: none; }
   button.alt { background: #3730a3; }
   button:hover { background: #6366f1; }
@@ -42,25 +64,42 @@
 <body>
 <div id="hud" hidden>
   <div id="status"><div id="lives"></div><div id="bar"><div id="cap"></div></div></div>
-  <div id="xp"></div>
+  <div id="side">
+    <div><span id="level"></span><span id="xp"></span><div id="xpbar"><div id="xpfill"></div></div></div>
+    <div id="hint" hidden></div>
+    <div id="quest"></div>
+  </div>
+  <div id="area" role="status"></div>
+  <div id="prompt" hidden>E: Reden</div>
   <div id="bossbar" hidden>Major Incident<div><div id="bosshp"></div></div></div>
   <div id="intro" hidden><b>Major Incident</b>Alle Systeme brennen!</div>
 </div>
-<div id="menu"><div id="card">
+<div id="menu"><div class="card">
   <h1 id="title">AGPMan RPG</h1>
-  <p id="sub">Testraum für Bewegung und Kampf</p>
+  <p id="sub"></p>
   <dl>
     <dt>Laufen</dt><dd>WASD oder Pfeiltasten</dd>
     <dt>Kamera</dt><dd>Maus</dd>
     <dt>Springen</dt><dd>Leertaste, halten = höher</dd>
     <dt>Haken werfen</dt><dd>linke Maustaste oder X</dd>
+    <dt>Reden / Skills</dt><dd>E / Tab</dd>
     <dt>Pause / Ton</dt><dd>Esc oder P / M</dd>
-    <dt>Gamepad</dt><dd>Sticks, unterer und linker Knopf</dd>
+    <dt>Gamepad</dt><dd>unten springen, links werfen, oben reden, Select Skills</dd>
   </dl>
-  <button id="go" hidden>Weiter</button>
-  <button id="test" class="alt" disabled>Testraum</button>
-  <button id="boss" class="alt" disabled>Boss-Arena</button>
+  <button id="go" disabled>Lädt …</button>
+  <button id="new" class="alt" hidden>Neues Spiel</button>
 </div></div>
+<div id="skills" hidden><div class="card">
+  <h1>Skills</h1>
+  <p id="points"></p>
+  <div id="list"></div>
+  <button id="back" class="alt">Zurück ins Büro</button>
+</div></div>
+<div id="talk" role="dialog" aria-live="polite" hidden>
+  <span id="who"></span><span id="role"></span>
+  <p id="line"></p>
+  <div id="more"></div>
+</div>
 <script>
   // Module laden nicht per Doppelklick auf die Datei, dann bliebe der Knopf stumm
   if (location.protocol === 'file:') document.getElementById('sub').textContent = 'Bitte über einen Webserver öffnen, siehe DESIGN.md';

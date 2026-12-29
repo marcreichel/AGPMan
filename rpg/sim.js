@@ -2,6 +2,9 @@
 // Portiert aus agpman.js: 1 Pixel = 4 cm, hier alles in Metern und Sekunden, y zeigt nach oben.
 // Figuren: x/y/z = Mitte der Standfläche, r = halbe Breite, h = Höhe. Feste Körper: Quader von x0..x1 usw.
 
+import { conversation, countKill, freshProgress, LAST_STAGE, levelOf, pointsOf, QUESTS, questDone, SKILLS, NPCS } from './rpg.js';
+import { ROOMS } from './rooms.js';
+
 // Stellwerte. Im Browser live änderbar über die Konsole: agp.T.run = 9
 export const T = {
   run: 8.4, acc: 76, airAcc: 52, friction: 84,
@@ -9,7 +12,7 @@ export const T = {
   bounce: 0.6, bounceHeld: 0.95,
   lives: 3, inv: 1.6, invPit: 2, knock: 10.4, knockUp: 15.2, pitY: -6,
   cap: 100, capRegen: 2.5, shotCost: 10, shotCD: 0.18, shotLife: 0.9, shotSpeed: 18.4, shotGrav: 7.2,
-  aimCone: Math.PI / 6, aimRange: 15, aimTurn: 6,      // Zielhilfe: Kegel je Seite, Reichweite, Kurven in rad/s
+  aimCone: Math.PI / 6, aimRange: 15, aimTurn: 6, fan: Math.PI / 15,      // Zielhilfe: Kegel je Seite, Reichweite, Kurven in rad/s
   magnet: 3, magnetRange: 1.8,                         // Zug zum Gegner unter AGPMan in m/s, Umkreis
   sight: 12, paperMax: 10.4, paperTime: 0.95, paperGrav: 22.4,   // Mängelzettel: Höchsttempo waagrecht, Flugzeit bis zum Ziel
   bossHp: 30, bossJump: 28.8, bossWait: 2.6, bossWaitHalf: 1.9, bossGlow: 0.6, bossCounter: 0.35, fireGrav: 36,
@@ -27,87 +30,112 @@ const KINDS = {
   boss: { r: 1.28, h: 2.4, hp: 0, sp: 2.4, xp: 2000, text: 'Major Incident besiegt!' },
 };
 
-const box = (kind, x0, x1, y0, y1, z0, z1) => ({ kind, x0, x1, y0, y1, z0, z1 });
+export const maxLives = w => T.lives + (w.skills.shield ? 1 : 0);
+export const maxCap = w => T.cap + (w.skills.capacity ? 25 : 0);
 
-// Grauer Testraum: zwei Böden mit Grube dazwischen, Kisten als Treppe, Plattformen
-function testRoom() {
-  return {
-    start: { x: 0, z: 14 },
-    solids: [
-      box('ground', -20, 20, -8, 0, -8, 20),
-      box('ground', -20, 20, -8, 0, -20, -12),
-      box('wall', -21, -20, -8, 7, -21, 21), box('wall', 20, 21, -8, 7, -21, 21),
-      box('wall', -20, 20, -8, 7, -21, -20), box('wall', -20, 20, -8, 7, 20, 21),
-      box('block', -14, -11.5, 0, 1.2, 4, 6.5), box('block', -14, -11.5, 0, 2.4, 1.5, 4),
-      box('block', -14, -11.5, 0, 3.6, -1, 1.5),
-      box('block', 6, 8, 0, 1.4, 6, 8), box('block', 12, 14, 0, 2, 10, 13), box('block', 4, 7, 0, 1.6, -17, -15),
-      box('plat', -9.5, -5.5, 4.4, 5, -2, 1),
-      box('plat', 8, 11.5, 1.6, 2.2, -11.6, -8.4),
-      box('plat', 2, 5.5, 3, 3.6, -3, 0),
-    ],
-    enemies: [
-      ['bug', -4, 6], ['bug', 5, 3], ['bug', -8, 11], ['bug', 10, -16],
-      ['vuln', 0, 0, 2.2], ['vuln', -14, 9, 2.6], ['vuln', 0, -10, 2],
-      ['incident', 11, -3], ['incident', -8, -16], ['finding', 15, 1], ['finding', 0, -17],
-      ['checklist', -7, 3], ['checklist', 15, 7], ['checklist', -16, -5],
-    ],
-    coffee: [[7, 1.4, 7], [-12.8, 3.6, 0.2], [3.8, 3.6, -1.5]],
-  };
-}
-
-// Arena für den Major Incident, Plattformen in der Höhe des Originals
-function bossRoom() {
-  return {
-    start: { x: 0, z: 11 },
-    solids: [
-      box('ground', -15, 15, -8, 0, -15, 15),
-      box('wall', -16, -15, -8, 7, -16, 16), box('wall', 15, 16, -8, 7, -16, 16),
-      box('wall', -15, 15, -8, 7, -16, -15), box('wall', -15, 15, -8, 7, 15, 16),
-      box('plat', -10.5, -6.5, 3.1, 3.76, -2, 2), box('plat', 6.5, 10.5, 3.1, 3.76, -2, 2),
-    ],
-    enemies: [['boss', 0, -7]],
-    coffee: [[-8.5, 3.76, 0], [8.5, 3.76, 0]],
-  };
-}
-const ROOMS = { test: testRoom, boss: bossRoom };
-
-export function createWorld(rnd = Math.random, room = 'test') {
-  const w = { rnd, events: [], xp: 0, time: 0 };
-  enterRoom(w, room);
+export function createWorld(rnd = Math.random, room = 'test', progress = null) {
+  const w = { rnd, events: [], time: 0 };
+  enterRoom(w, room, progress);
   return w;
 }
-export function enterRoom(w, name) {
+// Mit progress beginnt der Raum auf diesem Stand, sonst bleibt der bisherige
+export function enterRoom(w, name, progress = null) {
+  if (progress || !w.skills) Object.assign(w, freshProgress(), progress);
   w.room = ROOMS[name]();
+  w.room.solids = w.room.solids.filter(s => !(s.need <= w.stage));
   reset(w);
 }
 
-// Anfang und nach verlorenen Schilden: alles frisch, XP bleiben
+// Anfang und nach verlorenen Schilden: alles frisch, der Fortschritt bleibt
 function reset(w) {
   const s = w.room.start;
   w.P = { x: s.x, y: 0, z: s.z, r: 0.42, h: 1.76, vx: 0, vy: 0, vz: 0, face: Math.PI, onGround: true, moving: false,
-          coyote: 0, jumpBuf: 0, inv: 0, lives: T.lives, cap: T.cap, combo: 0, shootCD: 0, shootT: 0,
+          coyote: 0, jumpBuf: 0, inv: 0, lives: maxLives(w), cap: maxCap(w), combo: 0, shootCD: 0, shootT: 0,
           sx: 1, sy: 1, run: 0, safe: { x: s.x, y: 0, z: s.z } };
   w.shots = [];    // Haken
   w.eshots = [];   // Mängelzettel und Feuerbälle
   w.items = [];
   w.done = false;
-  w.coffeeT = 0;   // der erste Kaffee steht sofort da
+  w.enemies = [];
+  w.boss = null;
   spawn(w);
-  w.boss = w.enemies.find(e => e.kind === 'boss') || null;
-  w.introT = w.boss ? 2.6 : 0;
-  if (w.boss) emit(w, 'alarm', w.boss);
+  enterArea(w, areaAt(w, s.x, s.z));
 }
+
+const areaAt = (w, x, z) => Object.keys(w.room.areas).find(k => {
+  const [x0, x1, z0, z1] = w.room.areas[k];
+  return x >= x0 && x <= x1 && z >= z0 && z <= z1;
+});
+function enterArea(w, area) {
+  const P = w.P;
+  w.area = area;
+  w.coffeeT = 0;   // der erste Kaffee steht sofort da
+  if (area === 'lobby') {
+    // Die Lobby ist sicher: Schilde und Kapazität voll, leer geräumte Bereiche füllen sich wieder
+    P.lives = maxLives(w); P.cap = maxCap(w);
+    w.eshots = [];
+    spawn(w);
+  }
+  const b = w.boss, fight = b?.alive && b.area === area;
+  w.introT = fight ? 2.6 : 0;
+  if (fight) { b.jumpT = 2.2; emit(w, 'alarm', b); }
+  else if (w.room.names?.[area]) emit(w, 'area', P, { text: w.room.names[area] });
+}
+
+// Füllt jeden Bereich, in dem niemand mehr lebt. Der Boss beginnt immer neu.
 function spawn(w) {
-  w.enemies = w.room.enemies.map(([kind, x, z, y = 0]) => {
-    const k = KINDS[kind], hp = k.hp || T.bossHp;
-    return {
-      kind, x, y, z, x0: x, y0: y, z0: z, r: k.r, h: k.h, hp, maxHp: hp, vx: 0, vy: 0, vz: 0,
+  if (!w.items.some(it => it.kind === 'testat')) w.enemies = w.enemies.filter(e => e.kind !== 'boss');
+  const busy = new Set(w.enemies.filter(e => e.alive).map(e => e.area));
+  if (w.items.some(it => it.kind === 'testat')) busy.add('arena');
+  for (const [kind, x, z, y = 0] of w.room.enemies) {
+    const area = areaAt(w, x, z), k = KINDS[kind], hp = k.hp || T.bossHp;
+    if (busy.has(area)) continue;
+    const e = {
+      kind, area, x, y, z, x0: x, y0: y, z0: z, r: k.r, h: k.h, hp, maxHp: hp, vx: 0, vy: 0, vz: 0,
       dir: w.rnd() * Math.PI * 2, t: w.rnd() * 6, sp: k.sp + (kind === 'vuln' ? w.rnd() * 0.5 : 0),
       hopT: 0.6 + w.rnd(), throwT: 1.2 + w.rnd() * 1.5, pauseT: 0, jumpT: 2.2,
       hitT: 0, inv: 0, grace: 0, onGround: false, hitWall: false, alive: true, deadT: 0, stomped: false,
     };
-  });
+    w.enemies.push(e);
+    if (kind === 'boss') w.boss = e;
+  }
   w.waveT = 0;
+}
+
+function gainXp(w, n) {
+  const before = levelOf(w.xp);
+  w.xp += n;
+  if (levelOf(w.xp) === before) return;
+  w.P.lives = maxLives(w); w.P.cap = maxCap(w);
+  emit(w, 'levelup', w.P, { text: 'Level ' + levelOf(w.xp) + '!' });
+}
+export function learn(w, id) {
+  if (!Object.hasOwn(SKILLS, id) || w.skills[id] || pointsOf(w) < 1) return false;
+  w.skills[id] = true;
+  if (id === 'shield') w.P.lives++;
+  if (id === 'capacity') w.P.cap += 25;
+  emit(w, 'learn', w.P);
+  return true;
+}
+
+function setStage(w, stage) {
+  const reward = QUESTS[w.stage]?.xp;
+  w.stage = stage;
+  w.kills = {};
+  const closed = w.room.solids.length;
+  w.room.solids = w.room.solids.filter(s => !(s.need <= stage));
+  if (w.room.solids.length < closed) emit(w, 'door', w.P);
+  if (reward) { emit(w, 'reward', w.P, { text: 'Quest erledigt! +' + reward }); gainXp(w, reward); }
+}
+export const npcNear = w => w.room.npcs?.find(n => Math.hypot(n.x - w.P.x, n.z - w.P.z) < 2.4 && w.P.onGround) || null;
+// Spricht mit dem NPC in der Nähe: liefert Name und Text und bringt dabei die Handlung weiter
+export function talk(w) {
+  const n = npcNear(w);
+  if (!n) return null;
+  const { lines, next } = conversation(w, n.id);
+  if (next !== undefined) setStage(w, next);
+  w.P.face = Math.atan2(n.x - w.P.x, n.z - w.P.z);
+  return { ...NPCS[n.id], lines };
 }
 
 const overlap = (a, s) => a.x + a.r > s.x0 && a.x - a.r < s.x1 && a.z + a.r > s.z0 && a.z - a.r < s.z1
@@ -177,7 +205,7 @@ function hurt(w, from) {
 function defeat(w) {
   reset(w);
   w.P.inv = T.invPit;
-  emit(w, 'over', w.P, { text: 'Neuer Versuch!' });
+  emit(w, 'over', w.P, { text: w.room.npcs ? 'Durchatmen. Nächster Versuch!' : 'Neuer Versuch!' });
 }
 
 function kill(w, e, stomped) {
@@ -187,12 +215,13 @@ function kill(w, e, stomped) {
   e.stomped = stomped;
   let xp = KINDS[e.kind].xp;
   if (stomped && !boss) xp *= w.P.combo;
-  w.xp += xp;
   emit(w, boss ? 'bossDown' : stomped ? 'stomp' : 'zap', e,
     { kind: e.kind, text: KINDS[e.kind].text + ' +' + xp + (stomped && !boss && w.P.combo > 1 ? '  ×' + w.P.combo : '') });
+  gainXp(w, xp);
+  if (countKill(w, e.kind) && questDone(w)) emit(w, 'quest', w.P, { text: 'Alles erledigt! Zurück zu ' + NPCS[QUESTS[w.stage].npc].name });
   if (boss) {
     w.eshots = [];
-    w.items.push({ kind: 'testat', x: 0, y: 0, z: 0, h: 2.4, t: 0 });
+    w.items.push({ kind: 'testat', x: w.room.goal[0], y: 0, z: w.room.goal[1], h: 2.4, t: 0 });
   }
 }
 
@@ -202,7 +231,7 @@ function damage(w, e, n, stomped) {
   e.hp -= n;
   if (e.hp <= 0) { kill(w, e, stomped); return; }
   e.hitT = 0.25;
-  if (e.kind === 'checklist') { w.xp += 25; emit(w, 'tick', e, { text: '+25' }); }
+  if (e.kind === 'checklist') { gainXp(w, 25); emit(w, 'tick', e, { text: '+25' }); }
   else emit(w, 'hit', e, { text: e.kind === 'finding' ? 'Nachbesserung!' : undefined });
   if (e.kind === 'boss' && stomped) {
     // Nach einem Tritt glüht er kurz und springt hoch: wer über ihm bleibt, verbrennt sich
@@ -211,12 +240,12 @@ function damage(w, e, n, stomped) {
   }
 }
 
-// Nächster Gegner im Kegel vor AGPMan, den er auch sehen kann
-function findTarget(w, from) {
-  const fx = Math.sin(w.P.face), fz = Math.cos(w.P.face);
+// Nächster Gegner im Kegel um dir, den AGPMan auch sehen kann
+function findTarget(w, from, dir, taken) {
+  const fx = Math.sin(dir), fz = Math.cos(dir);
   let best = null, score = Infinity;
   for (const e of w.enemies) {
-    if (!e.alive) continue;
+    if (!e.alive || taken.includes(e)) continue;
     const d = { x: e.x - from.x, y: e.y + e.h / 2 - from.y, z: e.z - from.z };
     const flat = Math.hypot(d.x, d.z), dist = Math.hypot(flat, d.y);
     if (dist > T.aimRange || dist < EPS) continue;
@@ -240,12 +269,18 @@ function shoot(w) {
   P.shootCD = T.shotCD;
   P.shootT = 0.15;
   P.sx = 1.12; P.sy = 0.92;
-  const fx = Math.sin(P.face), fz = Math.cos(P.face);
-  const s = { x: P.x + fx * 0.4, y: P.y + 0.9, z: P.z + fz * 0.4, r: 0.24, h: 0.48,
-              vx: fx * T.shotSpeed + P.vx * 0.3, vy: -1.2, vz: fz * T.shotSpeed + P.vz * 0.3, life: T.shotLife, t: 0 };
-  s.target = findTarget(w, s);
-  w.shots.push(s);
-  emit(w, 'shoot', s);
+  // Mit Dreifach-Haken fliegen zwei weitere gefächert mit. Sie suchen sich eigene Ziele oder fliegen geradeaus.
+  // Jeder Wurf verletzt denselben Gegner nur einmal, sonst wäre der Boss in Sekunden besiegt.
+  const taken = [], struck = [];
+  for (const side of w.skills.triple ? [0, -1, 1] : [0]) {
+    const dir = P.face + side * T.fan, fx = Math.sin(dir), fz = Math.cos(dir);
+    const s = { x: P.x + fx * 0.4, y: P.y + 0.9, z: P.z + fz * 0.4, r: 0.24, h: 0.48,
+                vx: fx * T.shotSpeed + P.vx * 0.3, vy: -1.2, vz: fz * T.shotSpeed + P.vz * 0.3, life: T.shotLife, t: 0, struck };
+    s.target = findTarget(w, s, dir, taken);
+    if (s.target) taken.push(s.target);
+    w.shots.push(s);
+  }
+  emit(w, 'shoot', P);
 }
 
 function updatePlayer(w, inp, dt) {
@@ -309,7 +344,7 @@ function updatePlayer(w, inp, dt) {
   if (!P.inv) P.pit = false;
   P.shootCD -= dt;
   P.shootT = Math.max(0, P.shootT - dt);
-  P.cap = Math.min(T.cap, P.cap + dt * T.capRegen);
+  P.cap = Math.min(maxCap(w), P.cap + dt * T.capRegen * (w.skills.espresso ? 2 : 1));
 
   if (P.y < T.pitY) {
     P.lives--;
@@ -318,6 +353,9 @@ function updatePlayer(w, inp, dt) {
     P.y += 1.6;
     emit(w, 'hurt', P, { text: 'Datenverlust!' });
   }
+
+  const area = areaAt(w, P.x, P.z);
+  if (area && area !== w.area) enterArea(w, area);
 
   if (inp.shootPressed) { inp.shootPressed = false; shoot(w); }
 }
@@ -340,12 +378,15 @@ function updateShots(w, dt) {
     let hit = w.room.solids.some(b => overlap(s, b));
     if (!hit) {
       const e = w.enemies.find(o => o.alive && touch(s, o));
-      if (e) { damage(w, e, 1, false); hit = true; }
+      if (e) {
+        hit = true;
+        if (!s.struck?.includes(e)) { s.struck?.push(e); damage(w, e, 1, false); }
+      }
     }
     if (!hit) {
       // Mängelzettel lassen sich abfangen, Feuerbälle nicht
       const q = w.eshots.find(o => o.kind === 'paper' && !o.dead && touch(s, o));
-      if (q) { q.dead = hit = true; w.xp += 10; emit(w, 'zap', q, { kind: 'paper', text: '+10' }); }
+      if (q) { q.dead = hit = true; gainXp(w, 10); emit(w, 'zap', q, { kind: 'paper', text: '+10' }); }
     }
     if (hit || s.life <= 0) { s.dead = true; emit(w, 'puff', s); }
   }
@@ -399,7 +440,7 @@ const BRAINS = {
   },
   checklist() {},
   boss(w, e, dt, dist, toP) {
-    const active = w.introT <= 0, half = e.hp <= e.maxHp / 2, wasGround = e.onGround;
+    const active = w.introT <= 0 && dist < Infinity, half = e.hp <= e.maxHp / 2, wasGround = e.onGround;
     if (active) {
       e.dir = toP;
       if (e.onGround && (e.jumpT -= dt) <= 0) { e.vy = T.bossJump; e.jumpT = half ? T.bossWaitHalf : T.bossWait; }
@@ -436,10 +477,13 @@ function updateEnemies(w, dt) {
     e.hitT = Math.max(0, e.hitT - dt);
     e.inv = Math.max(0, e.inv - dt);
     e.grace = Math.max(0, e.grace - dt);
-    BRAINS[e.kind](w, e, dt, Math.hypot(P.x - e.x, P.z - e.z), Math.atan2(P.x - e.x, P.z - e.z));
+    // Gegner bleiben in ihrem Bereich und bemerken AGPMan nur dort, so ist die Lobby sicher
+    BRAINS[e.kind](w, e, dt, e.area === w.area ? Math.hypot(P.x - e.x, P.z - e.z) : Infinity, Math.atan2(P.x - e.x, P.z - e.z));
+    const [x0, x1, z0, z1] = w.room.areas[e.area], x = clamp(e.x, x0 + e.r, x1 - e.r), z = clamp(e.z, z0 + e.r, z1 - e.r);
+    if (x !== e.x || z !== e.z) { e.x = x; e.z = z; e.hitWall = true; }
     if (!e.alive || e.grace > 0 || !touch(P, e)) continue;
     if (falling && e.inv <= 0 && P.prevY >= e.y + e.h * (e.kind === 'boss' ? 0.6 : 0.4)) {
-      damage(w, e, e.kind === 'boss' ? 2 : 1, true);
+      damage(w, e, (e.kind === 'boss' ? 2 : 1) * (w.skills.stomp ? 2 : 1), true);
       e.grace = 0.15;   // überlebt er den Tritt, stecken die Füße noch kurz in ihm
       P.launched = e.kind === 'boss';
       P.vy = T.jump * (w.jumpHeld || P.launched ? T.bounceHeld : T.bounce);
@@ -450,7 +494,7 @@ function updateEnemies(w, dt) {
     }
   }
   w.enemies = w.enemies.filter(e => e.alive || e.deadT > 0);
-  if (!w.enemies.length && !w.boss && (w.waveT += dt) > 2.5) { spawn(w); emit(w, 'wave', P, { text: 'Neue Tickets!' }); }
+  if (w.room.waves && !w.enemies.length && (w.waveT += dt) > 2.5) { spawn(w); emit(w, 'wave', P, { text: 'Neue Tickets!' }); }
 }
 
 function updateEnemyShots(w, dt) {
@@ -478,14 +522,16 @@ function updateItems(w, dt) {
     if (Math.abs(it.x - P.x) > 0.95 || Math.abs(it.z - P.z) > 0.95 || P.y > it.y + it.h || P.y + P.h < it.y) continue;
     if (it.kind === 'coffee') {
       it.taken = true;
-      P.cap = Math.min(T.cap, P.cap + T.coffee);
+      P.cap = Math.min(maxCap(w), P.cap + T.coffee);
       emit(w, 'coffee', it, { text: 'Kaffee! +Kapazität' });
-    } else if (it.t > 1.4) { it.taken = w.done = true; emit(w, 'clear', it); }   // Testat: erst wenn der Boss verpufft ist
+    } else if (it.t > 1.4) { it.taken = w.done = true; setStage(w, LAST_STAGE); emit(w, 'clear', it); }   // Testat: erst wenn der Boss verpufft ist
   }
   w.items = w.items.filter(it => !it.taken);
-  if (!w.items.some(it => it.kind === 'coffee') && (w.coffeeT -= dt) <= 0) {
-    const [x, y, z] = w.room.coffee[Math.floor(w.rnd() * w.room.coffee.length)];
-    w.items.push({ kind: 'coffee', x, y, z, h: 0.9, t: 0 });
+  // In jedem Bereich steht höchstens ein Kaffee
+  const spots = w.room.coffee.filter(([x, , z]) => areaAt(w, x, z) === w.area);
+  if (spots.length && !w.items.some(it => it.kind === 'coffee' && it.area === w.area) && (w.coffeeT -= dt) <= 0) {
+    const [x, y, z] = spots[Math.floor(w.rnd() * spots.length)];
+    w.items.push({ kind: 'coffee', area: w.area, x, y, z, h: 0.9, t: 0 });
     w.coffeeT = T.coffeeWait;
   }
 }

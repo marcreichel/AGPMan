@@ -1,6 +1,7 @@
 // node rpg/sim.test.mjs
 import assert from 'node:assert/strict';
-import { createWorld, raycast, step, STEP, T } from './sim.js';
+import { createWorld, enterRoom, learn, maxCap, maxLives, npcNear, raycast, step, STEP, T, talk } from './sim.js';
+import { freshProgress, levelOf, newsFrom, pointsOf, questDone, readSave, saveOf, SKILLS, tracker } from './rpg.js';
 
 let seed;
 const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
@@ -178,6 +179,102 @@ const tests = {
     const c = w.items[0]; place(w, c.x, c.z, c.y); run(w, input(), 0.05);
     near(w.P.cap, 65, 0.5, 'Kapazität'); assert.equal(w.items.length, 0);
     place(w, 0, 10); run(w, input(), T.coffeeWait + 0.1); assert.equal(w.items.length, 1);
+  },
+  'Level und Skills: Punkte, Wirkung, nichts doppelt'() {
+    const w = world();
+    assert.deepEqual([0, 299, 300, 2499, 2500, 9999].map(levelOf), [1, 1, 2, 5, 6, 6]);
+    assert.ok(!learn(w, 'shield'), 'ohne Punkt');
+    w.xp = 2500; assert.equal(pointsOf(w), 5);
+    assert.ok(!learn(w, 'toString')); assert.ok(learn(w, 'shield')); assert.ok(!learn(w, 'shield'));
+    assert.equal(w.P.lives, 4);
+    for (const id of ['capacity', 'espresso', 'triple', 'stomp']) assert.ok(learn(w, id));
+    assert.equal(pointsOf(w), 0); assert.equal(w.P.cap, 125);
+    w.P.cap = 0; run(w, input(), 1); near(w.P.cap, 5, 0.05, 'Espresso');
+    w.P.cap = 50; step(w, input({ shootPressed: true })); assert.equal(w.shots.length, 3); near(w.P.cap, 40, 0.1, 'Kosten');
+    const c = world([['checklist', 0, 5]]); c.skills = { stomp: true };
+    place(c, 0, 5, 3); c.P.onGround = false; run(c, input(), 0.35); assert.equal(c.enemies[0].hp, 1);
+  },
+  'Dreifach-Haken: drei Gegner auf einmal, aber jeden nur einmal je Wurf'() {
+    const w = world([['vuln', -2, 5, 0], ['vuln', 0, 4, 0], ['vuln', 2, 5, 0]]);
+    for (const e of w.enemies) e.sp = 0;
+    w.skills = { triple: true }; place(w, 0, 12); w.P.face = Math.PI;
+    run(w, input({ shootPressed: true }), 0.8); assert.equal(w.enemies.filter(e => e.alive).length, 0);
+    const b = createWorld(rnd, 'boss', { ...freshProgress(), skills: { triple: true } });
+    b.boss.sp = 0; place(b, 0, -3); b.P.face = Math.PI;
+    run(b, input({ shootPressed: true }), 0.6); assert.equal(b.boss.hp, T.bossHp - 1);
+  },
+  'Levelaufstieg füllt Schilde auf'() {
+    const w = world([['bug', 0, 9]]);
+    w.enemies[0].sp = 0; w.xp = 250; w.P.lives = 1; place(w, 0, 13);
+    run(w, input({ shootPressed: true }), 0.6);
+    assert.equal(levelOf(w.xp), 2); assert.equal(w.P.lives, 3); assert.ok(w.events.some(e => e.type === 'levelup'));
+  },
+  'Büro: Gegner und Kaffee stehen frei, in einem Bereich und auf festem Boden'() {
+    const w = createWorld(rnd, 'office', { ...freshProgress(), stage: 5 });
+    assert.equal(w.enemies.length, w.room.enemies.length);
+    const inside = (o, r, h) => w.room.solids.find(s => o.x + r > s.x0 && o.x - r < s.x1 && o.z + r > s.z0 && o.z - r < s.z1 && o.y + h > s.y0 && o.y < s.y1);
+    const stands = (x, y, z) => w.room.solids.some(s => x >= s.x0 && x <= s.x1 && z >= s.z0 && z <= s.z1 && Math.abs(s.y1 - y) < 1e-9);
+    for (const e of w.enemies) {
+      assert.ok(e.area, e.kind + ' ohne Bereich'); assert.ok(!inside(e, e.r, e.h), `${e.kind} steckt fest bei ${e.x}/${e.z}`);
+      if (e.kind !== 'vuln') assert.ok(stands(e.x, e.y, e.z), e.kind + ' ohne Boden');
+    }
+    for (const [x, y, z] of w.room.coffee) assert.ok(stands(x, y, z), `Kaffee schwebt bei ${x}/${z}`);
+  },
+  'Türen: anfangs zu, später führen alle Wege in ihren Bereich'() {
+    for (const [dir, area] of [[{ x: -1 }, 'office'], [{ x: 1 }, 'archive'], [{ z: -1 }, 'arena']]) {
+      for (const [stage, want] of [[0, 'lobby'], [5, area]]) {
+        const w = createWorld(rnd, 'office', { ...freshProgress(), stage });
+        place(w, 0, 0); run(w, input(dir), area === 'arena' ? 2.6 : 1.5, () => { w.P.inv = 1; });
+        assert.equal(w.area, want, `Stand ${stage}`);
+      }
+    }
+  },
+  'Lobby ist sicher, auch wenn Gegner an der Tür stehen'() {
+    const w = createWorld(rnd, 'office', { ...freshProgress(), stage: 5 });
+    for (const e of w.enemies) if (e.area === 'archive') { e.x = 11; e.z = 0; }
+    place(w, 8, 0);
+    run(w, input(), 20, () => { for (const e of w.enemies) if (e.area === 'archive') assert.ok(e.x >= 10); });
+    assert.equal(w.P.lives, 3); assert.equal(w.boss.hp, T.bossHp);
+  },
+  'Geschichte komplett: Quests, Türen, Boss, Testat, Level 6 vor dem Boss'() {
+    const w = createWorld(rnd, 'office');
+    const meet = id => { const n = w.room.npcs.find(o => o.id === id); place(w, n.x, n.z + 1.4); w.P.onGround = true; assert.equal(npcNear(w)?.id, id); return talk(w); };
+    // Haken aus nächster Nähe, bis der Gegner weg ist
+    const beat = (kind, n) => {
+      for (let i = 0; i < n; i++) {
+        const e = w.enemies.find(o => o.kind === kind && o.alive);
+        while (e.alive) { w.shots.push({ x: e.x, y: e.y + 0.3, z: e.z, r: 0.24, h: 0.48, vx: 0, vy: 0, vz: 0, life: 1, t: 0 }); step(w, input()); }
+      }
+    };
+    assert.equal(newsFrom(w), 'kim'); meet('toni'); assert.equal(w.stage, 0);
+    assert.equal(meet('kim').name, 'Kim'); assert.equal(w.stage, 1);
+    meet('kim'); assert.equal(w.stage, 1, 'Quest noch offen');
+    beat('bug', 5); beat('vuln', 2); assert.ok(!questDone(w)); beat('vuln', 1); assert.ok(questDone(w));
+    assert.match(tracker(w).lines[0], /Kim/);
+    meet('kim'); assert.equal(w.stage, 2); assert.equal(newsFrom(w), 'toni');
+    meet('toni'); beat('checklist', 3); beat('finding', 2); meet('toni');
+    assert.equal(w.stage, 4); assert.equal(levelOf(w.xp), 6);
+    beat('boss', 1); assert.equal(w.stage, 4);
+    place(w, 0, -31); run(w, input(), 2); assert.equal(w.stage, 5); assert.ok(w.done);
+    place(w, 0, 0); run(w, input(), 0.1); meet('toni'); assert.ok(tracker(w).title);
+  },
+  'Rückkehr in die Lobby füllt leere Bereiche, Quest-Stand bleibt auch nach Niederlage'() {
+    const w = createWorld(rnd, 'office', { ...freshProgress(), stage: 1, kills: { bug: 3 } });
+    place(w, -12, 0); step(w, input()); assert.equal(w.area, 'office');
+    w.enemies = w.enemies.filter(e => e.area !== 'office');
+    place(w, 0, 0); w.P.lives = 1; step(w, input());
+    assert.equal(w.enemies.filter(e => e.area === 'office').length, 10); assert.equal(w.P.lives, 3);
+    place(w, -12, 0); step(w, input()); w.P.lives = 1; w.P.y = -9; step(w, input());
+    assert.equal(w.area, 'lobby'); assert.equal(w.kills.bug, 3); assert.equal(w.stage, 1);
+  },
+  'Spielstand: hin und zurück, Kaputtes und Geschummeltes wird abgefangen'() {
+    const w = createWorld(rnd, 'office', { ...freshProgress(), xp: 800, stage: 3, skills: { triple: true }, kills: { finding: 1 } });
+    const back = readSave(saveOf(w));
+    assert.deepEqual(back, { xp: 800, stage: 3, skills: { triple: true }, kills: { finding: 1 } });
+    for (const bad of [null, '', '{', '[]', '{"v":2}', '{"v":1,"xp":-5,"stage":0}', '{"v":1,"xp":1,"stage":9}', '{"v":1,"xp":"x","stage":0}']) assert.equal(readSave(bad), null, String(bad));
+    const cheat = readSave(JSON.stringify({ v: 1, xp: 300, stage: 1, skills: Object.keys(SKILLS).concat('__proto__'), kills: { bug: 99, boss: 4 } }));
+    assert.equal(Object.keys(cheat.skills).length, 1); assert.deepEqual(cheat.kills, { bug: 5 });
+    enterRoom(w, 'office', freshProgress()); assert.equal(w.xp, 0); assert.equal(maxLives(w) + maxCap(w), 103);
   },
   'Sichtstrahl endet an der Wand'() {
     near(raycast(world().room.solids, { x: 0, y: 1, z: 10 }, { x: 0, y: 0, z: 1 }, 50), 10, 1e-9, 'Abstand');

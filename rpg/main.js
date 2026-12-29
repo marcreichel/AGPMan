@@ -1,12 +1,26 @@
 // Darstellung, Eingabe und Ton. Die Regeln stehen in sim.js.
 import * as THREE from './vendor/three.module.js';
-import { C, makeCheck, makeEnemy, makeEnemyShot, makeHero, makeItem, mat, turn } from './models.js';
-import { createWorld, enterRoom, groundBelow, raycast, step, STEP, T } from './sim.js';
+import { C, makeCheck, makeEnemy, makeEnemyShot, makeHero, makeItem, makeNpc, makeSign, mat, turn } from './models.js';
+import { freshProgress, LEVELS, levelOf, newsFrom, pointsOf, readSave, saveOf, SKILLS, tracker } from './rpg.js';
+import { createWorld, enterRoom, groundBelow, learn, maxCap, maxLives, npcNear, raycast, step, STEP, T, talk } from './sim.js';
 
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
-const world = createWorld();
-window.agp = { world, T };   // zum Ausprobieren in der Konsole, agp.info zählt Zeichenaufrufe
+// Spielstand im Browser. Im privaten Modus fehlt der Speicher manchmal, dann geht es ohne.
+const SAVE = 'agpman_rpg';
+let saved = null;
+try { saved = localStorage.getItem(SAVE); } catch { /* ohne Spielstand */ }
+const progress = readSave(saved);
+const world = createWorld(Math.random, 'office', progress || freshProgress());
+function autosave() {
+  if (world.room.name !== 'office') return;
+  const now = saveOf(world);
+  if (now === saved) return;
+  saved = now;
+  try { localStorage.setItem(SAVE, now); } catch { /* ohne Spielstand */ }
+}
+// Zum Ausprobieren in der Konsole. agp.info zählt Zeichenaufrufe, agp.start('test') öffnet den Testraum, 'boss' die Arena.
+window.agp = { world, T, start };
 
 // ---------------------------------------------------------------------------
 // Szene
@@ -50,14 +64,15 @@ function gridTexture() {
   return t;
 }
 const grid = gridTexture();
-const COLORS = { ground: '#9a9cb0', wall: '#6f7190', block: '#b9a58a', plat: '#8b87e8' };
+const COLORS = { ground: '#9a9cb0', wall: '#6f7190', block: '#b9a58a', plat: '#8b87e8', door: '#4338ca' };
 let roomView = null, walls = [], obstacles = [];
 function buildRoom() {
-  if (roomView) { scene.remove(roomView); roomView.traverse(m => { m.geometry?.dispose(); m.material?.dispose(); }); }
+  if (roomView) { scene.remove(roomView); roomView.traverse(m => { m.geometry?.dispose(); m.material?.map !== grid && m.material?.map?.dispose(); m.material?.dispose(); }); }
   scene.add(roomView = new THREE.Group());
   walls = [];
-  obstacles = world.room.solids.filter(s => s.kind !== 'wall');
+  obstacles = world.room.solids.filter(s => s.kind !== 'wall' && s.kind !== 'npc' && s.kind !== 'door');
   for (const s of world.room.solids) {
+    if (s.kind === 'npc') continue;
     const w = s.x1 - s.x0, h = s.y1 - s.y0, d = s.z1 - s.z0;
     const geo = new THREE.BoxGeometry(w, h, d), uv = geo.attributes.uv;
     [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]].forEach(([u, v], f) => {
@@ -68,7 +83,13 @@ function buildRoom() {
     m.receiveShadow = true;
     m.castShadow = s.kind === 'block' || s.kind === 'plat';
     roomView.add(m);
-    if (s.kind === 'wall') walls.push([s, m]);
+    if (s.kind === 'wall' || s.kind === 'door') walls.push([s, m]);
+  }
+  for (const [text, x, y, z, ry] of world.room.signs || []) {
+    const m = makeSign(text);
+    m.position.set(x, y, z);
+    m.rotation.y = ry;
+    roomView.add(m);
   }
 }
 buildRoom();
@@ -117,7 +138,9 @@ const sfx = {
   alarm: () => [880, 660, 880, 660].forEach((f, i) => tone(f, f, 0.14, 'square', 0.04, i * 0.16)),
   bossDown: () => { sfx.boom(); [262, 330, 392, 523, 659, 784, 1046].forEach((f, i) => tone(f, f, 0.18, 'square', 0.05, i * 0.09)); },
   clear: () => [523, 659, 784, 1046, 1318].forEach((f, i) => tone(f, f, 0.2, 'square', 0.045, i * 0.11)),
-  coffee: () => sfx.wave(),
+  coffee: () => sfx.wave(), learn: () => sfx.wave(), quest: () => sfx.clear(), reward: () => sfx.clear(),
+  levelup: () => [523, 784, 1046].forEach((f, i) => tone(f, f * 1.02, 0.18, 'triangle', 0.08, i * 0.09)),
+  door: () => { tone(110, 70, 0.5, 'triangle', 0.1); tone(660, 880, 0.12, 'sine', 0.05, 0.35); },
   wave: () => [660, 880, 1100].forEach((f, i) => tone(f, f * 1.05, 0.1, 'triangle', 0.07, i * 0.07)),
 };
 
@@ -143,7 +166,16 @@ function popup(at, str, color) {
   el.textContent = str;
   if (color) el.style.color = color;
   $('hud').append(el);
-  pops.push({ el, pos: new THREE.Vector3(at.x, at.y + 0.9, at.z), life: 1.1 });
+  // Meldungen aus demselben Moment untereinander statt übereinander
+  const stack = pops.filter(p => p.life > 1 && Math.hypot(p.pos.x - at.x, p.pos.z - at.z) < 2).length;
+  pops.push({ el, pos: new THREE.Vector3(at.x, at.y + 0.9 + stack * 0.55, at.z), life: 1.1 + stack * 0.5 });
+}
+function banner(text) {
+  const el = $('area');
+  el.textContent = text;
+  el.classList.remove('show');
+  void el.offsetWidth;   // startet die Einblendung neu
+  el.classList.add('show');
 }
 const FX = {
   jump: e => burst(e, 5, C.indigoL, 2), land: e => burst(e, 6, C.indigoLL, 2.5), puff: e => burst(e, 5, C.green, 3.5),
@@ -154,6 +186,8 @@ const FX = {
   boom: e => { shake = 0.3; burst(e, 16, '#f97316', 9); },
   bossDown: e => { shake = 0.6; for (const c of [C.gold, '#ffffff', '#f97316']) burst(e, 18, c, 11); },
   clear: e => { burst(e, 30, C.gold, 8); finish(); },
+  levelup: e => burst(e, 24, C.gold, 7), reward: e => burst(e, 14, C.green, 6),
+  door: () => buildRoom(), area: e => banner(e.text), alarm: () => $('area').classList.remove('show'),
 };
 FX.zap = FX.stomp;
 function updateFx(dt) {
@@ -176,67 +210,138 @@ function updateFx(dt) {
 // ---------------------------------------------------------------------------
 // Eingabe
 // ---------------------------------------------------------------------------
-let playing = false, yaw = 0, pitch = 0.32;
+// mode: 'menu' (Start, Pause, Testat), 'play', 'talk' oder 'skills'. Nur in 'play' läuft die Zeit.
+let mode = 'menu', playing = false, started = false, yaw = 0, pitch = 0.32;
 const keys = new Set();
 const inp = { x: 0, z: 0, jump: false, jumpPressed: false, shootPressed: false };
 const canvas = renderer.domElement;
 
-function setPlaying(on) {
-  playing = on;
+function setMode(next) {
+  mode = next;
+  playing = next === 'play';
   keys.clear();
   inp.jumpPressed = inp.shootPressed = false;
-  $('menu').hidden = on;
-  if (on) {
+  for (const id of ['menu', 'talk', 'skills']) $(id).hidden = id !== next;
+  if (playing) {
+    started = true;
     $('hud').hidden = false;
-    ac ??= new AudioContext();
-    ac.resume();
+    document.activeElement?.blur();
     lock();
-    $('go').blur();
-  } else {
-    $('title').textContent = 'Pause';
-    $('sub').textContent = `${world.xp} XP gesammelt`;
-    $('go').textContent = 'Weiter';
-    $('go').hidden = false;
-    document.exitPointerLock();
-    $('go').focus();
-  }
+  } else if (next !== 'talk') document.exitPointerLock();
 }
-// Testat eingesammelt: kurz jubeln lassen, dann das Menü mit der Raumwahl
+function sound() {
+  ac ??= new AudioContext();
+  ac.resume();
+}
+
+function openMenu(title = 'Pause') {
+  $('title').textContent = title;
+  $('sub').textContent = started || progress ? `Level ${levelOf(world.xp)}, ${world.xp} XP. ${tracker(world).title}` : 'Räum das Büro auf, bevor die Prüfung kommt';
+  $('go').textContent = started ? 'Weiter' : progress ? 'Weiterspielen' : 'Spiel starten';
+  $('new').textContent = 'Neues Spiel';
+  $('new').hidden = !started && !progress;
+  setMode('menu');
+  $('go').focus();
+}
+// Testat eingesammelt: kurz jubeln lassen, dann das Menü
 function finish() {
-  setTimeout(() => {
-    if (!world.done || !playing) return;
-    setPlaying(false);
-    $('title').textContent = 'Testat erteilt!';
-    $('go').hidden = true;
-    $('boss').focus();
-  }, 900);
+  setTimeout(() => { if (world.done && playing) openMenu('Testat erteilt!'); }, 1200);
 }
-function start(room) {
-  enterRoom(world, room);
+function start(room, fresh = null) {
+  enterRoom(world, room, fresh);
   buildRoom();
   yaw = 0; pitch = 0.32;
   prev = { ...world.P };
-  setPlaying(true);
+  setMode('play');
 }
+$('go').onclick = () => { sound(); setMode('play'); };
+$('new').onclick = () => {
+  // überschreibt den Spielstand, deshalb zweimal drücken
+  if ($('new').textContent === 'Neues Spiel') { $('new').textContent = 'Spielstand wirklich löschen?'; return; }
+  sound();
+  start('office', freshProgress());
+};
+$('new').onblur = () => { $('new').textContent = 'Neues Spiel'; };
+
+// Gespräch: eine Zeile nach der anderen
+let lines = [];
+function openTalk() {
+  const t = talk(world);
+  if (!t) return;
+  $('who').textContent = t.name;
+  $('role').textContent = t.role;
+  lines = t.lines.slice();
+  setMode('talk');
+  nextLine();
+}
+function nextLine() {
+  if (!lines.length) { setMode('play'); return; }
+  $('line').textContent = lines.shift();
+  $('more').textContent = lines.length ? 'Weiter: E' : 'Alles klar: E';
+  tone(520, 560, 0.05, 'triangle', 0.04);
+}
+$('talk').onclick = nextLine;
+
+function openSkills() {
+  setMode('skills');
+  drawSkills();
+  ($('list').querySelector('button:not([aria-disabled=true])') || $('back')).focus();
+}
+function drawSkills() {
+  const points = pointsOf(world), level = levelOf(world.xp);
+  $('points').textContent = points ? `Level ${level}. ${points === 1 ? '1 Punkt' : points + ' Punkte'} zu vergeben`
+    : level < LEVELS.length ? `Level ${level}. Nächster Punkt bei ${LEVELS[level]} XP` : `Level ${level}, mehr geht nicht`;
+  $('list').replaceChildren(...Object.entries(SKILLS).map(([id, k]) => {
+    const b = document.createElement('button'), name = document.createElement('b'), text = document.createElement('span');
+    name.textContent = k.name + (world.skills[id] ? ' ✓' : '');
+    text.textContent = k.text;
+    b.append(name, text);
+    b.className = world.skills[id] ? 'skill has' : 'skill';
+    b.setAttribute('aria-disabled', String(!!world.skills[id] || !points));   // bleibt fokussierbar, damit man alles lesen kann
+    b.onclick = () => {
+      if (!learn(world, id)) return;
+      drawSkills();
+      $('list').children[Object.keys(SKILLS).indexOf(id)].focus();
+    };
+    return b;
+  }));
+}
+$('back').onclick = () => setMode('play');
+
 // Klappt nicht immer sofort, etwa direkt nach Esc. Dann dreht die Kamera bei gedrückter rechter Maustaste,
 // und der nächste Klick versucht es erneut.
 function lock() { canvas.requestPointerLock()?.catch?.(() => {}); }
-document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && playing) setPlaying(false); });
-addEventListener('blur', () => { if (playing) setPlaying(false); });
-// Vor dem ersten Start und nach dem Testat gibt es nichts fortzusetzen
-function togglePause() { if (playing || !$('go').hidden) setPlaying(!playing); }
-$('go').onclick = () => setPlaying(true);
-$('test').onclick = () => start('test');
-$('boss').onclick = () => start('boss');
+document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && playing) openMenu(); });
+addEventListener('blur', () => { if (playing) openMenu(); });
+
+// Pfeiltasten und Steuerkreuz wandern durch die Knöpfe des offenen Fensters
+function moveFocus(by) {
+  const all = [...$(mode).querySelectorAll('button')].filter(b => !b.hidden);
+  if (all.length) all[(all.indexOf(document.activeElement) + by + all.length) % all.length].focus();
+}
+// Pausetaste: aus dem Spiel ins Menü, aus jedem Fenster zurück ins Spiel
+function togglePause() {
+  if (playing) openMenu(); else if (started && mode !== 'talk') setMode('play');
+}
 
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (mode === 'talk') {
+    if (!e.repeat && ['KeyE', 'Space', 'Enter'].includes(e.code)) nextLine();
+    e.preventDefault();
+    return;
+  }
   if (e.code === 'KeyM' && !e.repeat) muted = !muted;
-  if (e.code === 'KeyP' && !e.repeat) { togglePause(); return; }
-  if (!playing) return;
-  if (e.code === 'Escape') { setPlaying(false); return; }
-  if (/^(Space|Arrow)/.test(e.code)) e.preventDefault();
+  if ((e.code === 'KeyP' || (e.code === 'Escape' && (playing || mode === 'skills'))) && !e.repeat) { togglePause(); return; }
+  if (!playing) {
+    const by = { ArrowDown: 1, ArrowUp: -1 }[e.code];
+    if (by) { moveFocus(by); e.preventDefault(); }
+    return;
+  }
+  if (/^(Space|Arrow|Tab)/.test(e.code)) e.preventDefault();
   if (e.repeat) return;
+  if (e.code === 'Tab') { openSkills(); return; }
+  if (e.code === 'KeyE') { openTalk(); return; }
   keys.add(e.code);
   if (e.code === 'Space') inp.jumpPressed = true;
   if (e.code === 'KeyX') inp.shootPressed = true;
@@ -263,9 +368,16 @@ function readInput(dt) {
   if (pad) {
     const dead = v => Math.abs(v) < 0.15 ? 0 : v;
     const pressed = b => { const now = pad.buttons[b].pressed, hit = now && !padWas[b]; padWas[b] = now; return hit; };
-    const [a, x, menu] = [pressed(0), pressed(2), pressed(9)];
+    const [a, back, x, y, select, menu, up, down] = [0, 1, 2, 3, 8, 9, 12, 13].map(pressed);
     if (menu) { togglePause(); return; }
-    if (playing) {
+    if (mode === 'talk') { if (a || y) nextLine(); }
+    else if (!playing) {
+      if (up || down) moveFocus(down ? 1 : -1);
+      if (a) document.activeElement?.click?.();
+      if (back && started) setMode('play');
+    } else if (y) openTalk();
+    else if (select) openSkills();
+    else {
       rx += dead(pad.axes[0]); fw -= dead(pad.axes[1]);
       look(dead(pad.axes[2]) * 2.8 * dt, dead(pad.axes[3]) * 1.8 * dt);
       if (a) inp.jumpPressed = true;
@@ -334,6 +446,8 @@ function draw(dt, mix) {
     v.userData.update(q);
   }
   for (const it of world.items) syncView(it, () => makeItem(it.kind)).userData.update(it);
+  const news = newsFrom(world);
+  for (const n of world.room.npcs || []) syncView(n, () => makeNpc(n.id)).userData.update(n, P, performance.now() / 1000, news === n.id);
   target.visible = false;
   for (const s of world.shots) {
     const v = syncView(s, makeCheck);
@@ -364,17 +478,30 @@ function draw(dt, mix) {
   sun.target.position.set(at.x, at.y, at.z);
   updateFx(dt);
 
-  const state = P.lives + '|' + world.xp;
+  const state = saveOf(world) + P.lives;
   if (state !== hud) {
     hud = state;
-    $('lives').innerHTML = Array.from({ length: Math.max(T.lives, P.lives) }, (_, i) => i < P.lives ? '🛡️' : '<i>🛡️</i>').join('');
+    const level = levelOf(world.xp), next = LEVELS[level], from = LEVELS[level - 1], points = pointsOf(world), quest = tracker(world);
+    $('lives').innerHTML = Array.from({ length: maxLives(world) }, (_, i) => i < P.lives ? '🛡️' : '<i>🛡️</i>').join('');
     $('lives').setAttribute('aria-label', P.lives + ' Schilde');
-    $('xp').textContent = world.xp + ' XP';
+    $('level').textContent = `Level ${level}`;
+    $('xp').textContent = next ? `${world.xp} / ${next} XP` : `${world.xp} XP`;
+    $('xpfill').style.transform = `scaleX(${next ? (world.xp - from) / (next - from) : 1})`;
+    $('hint').hidden = points < 1;
+    $('hint').textContent = (points === 1 ? '1 Skillpunkt' : points + ' Skillpunkte') + ': Tab';
+    $('quest').replaceChildren(...[quest.title, ...quest.lines].map((text, i) => {
+      const el = document.createElement(i ? 'div' : 'b');
+      el.textContent = text;
+      return el;
+    }));
+    $('quest').hidden = !world.room.npcs;
   }
-  $('cap').style.transform = `scaleX(${P.cap / T.cap})`;
+  $('cap').style.transform = `scaleX(${P.cap / maxCap(world)})`;
   $('cap').classList.toggle('low', P.cap < 30);
-  $('bossbar').hidden = !boss?.alive;
-  if (boss?.alive) $('bosshp').style.transform = `scaleX(${boss.hp / boss.maxHp})`;
+  $('prompt').hidden = !playing || !npcNear(world);
+  const fight = boss?.alive && boss.area === world.area;
+  $('bossbar').hidden = !fight;
+  if (fight) $('bosshp').style.transform = `scaleX(${boss.hp / boss.maxHp})`;
   $('intro').hidden = !(world.introT > 0);
   renderer.render(scene, camera);
 }
@@ -394,10 +521,11 @@ function frame(now) {
   for (const e of world.events.splice(0)) {
     sfx[e.type]?.();
     FX[e.type]?.(e);
-    if (e.text) popup(e, e.text, e.type === 'hurt' ? '#fca5a5' : e.type === 'empty' ? C.indigoL : null);
+    if (e.text && e.type !== 'area') popup(e, e.text, e.type === 'hurt' ? '#fca5a5' : e.type === 'empty' ? C.indigoL : null);
   }
+  autosave();
   draw(playing ? dt : 0, playing ? acc / STEP : 1);
 }
 requestAnimationFrame(frame);
-$('test').disabled = $('boss').disabled = false;
-$('test').focus();
+$('go').disabled = false;
+openMenu('AGPMan RPG');

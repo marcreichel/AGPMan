@@ -448,6 +448,80 @@ export function makeItem(kind) {
   return bake(g);
 }
 
+// Kollegen in der Lobby. Kim: Hoodie und Headset, Toni: Blazer, Brille und Ordner
+const LOOKS = {
+  kim: { top: '#0d9488', legs: '#1e3a5f', skin: '#c98d62', hair: '#3b2314' },
+  toni: { top: '#9f1239', legs: '#27272a', skin: '#f2c6a0', hair: '#a8a29e' },
+};
+export function makeNpc(id) {
+  const L = LOOKS[id], root = new THREE.Group();
+  for (const s of [-1, 1]) {
+    const l = limb(root, s * 0.13, 0.62, 0, 0.27, 0.24, 0.1, 0.085, L.legs);
+    part(l.end, sphere(0.11, 1, 0.6, 1.5), '#f8fafc', 0, -0.02, 0.05);
+  }
+  const v = (a, b) => new THREE.Vector2(a, b);
+  part(root, new THREE.LatheGeometry([v(0, 0.56), v(0.27, 0.57), v(0.29, 0.75), v(0.31, 1.05), v(0.33, 1.2), v(0.26, 1.34), v(0.12, 1.4), v(0, 1.4)], 24).scale(1, 1, 0.68), L.top);
+  const arms = [-1, 1].map(s => {
+    const a = limb(root, s * 0.36, 1.2, 0, 0.23, 0.2, 0.085, 0.075, L.top);
+    part(a.end, sphere(0.085), L.skin, 0, -0.04, 0);
+    return a;
+  });
+  // Dienstausweis am Band
+  part(root, new THREE.BoxGeometry(0.02, 0.34, 0.01), C.indigo, -0.05, 1.13, 0.225, 0).rotation.z = 0.2;
+  part(root, new THREE.BoxGeometry(0.02, 0.34, 0.01), C.indigo, 0.05, 1.13, 0.225, 0).rotation.z = -0.2;
+  part(root, new THREE.BoxGeometry(0.15, 0.2, 0.02), '#ffffff', 0, 0.92, 0.24, 0.01);
+  part(root, new THREE.BoxGeometry(0.09, 0.09, 0.01), C.indigoL, 0, 0.94, 0.255, 0);
+
+  const head = group(root, 0, 1.62, 0);
+  part(head, sphere(0.29), L.skin);
+  part(head, new THREE.SphereGeometry(0.312, 22, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), L.hair, 0, 0.03, -0.04).rotation.x = -0.4;
+  for (const s of [-1, 1]) {
+    part(head, sphere(0.042, 1, 1.25, 0.5), '#1c1917', s * 0.1, 0.0, 0.275, 0);
+    part(head, new THREE.BoxGeometry(0.1, 0.02, 0.02), L.hair, s * 0.1, 0.1, 0.27, 0);
+  }
+  part(head, new THREE.TorusGeometry(0.08, 0.012, 6, 14, Math.PI * 0.7).rotateZ(Math.PI * 1.15), '#7c2d12', 0, -0.08, 0.265, 0).rotation.x = 0.3;
+  if (id === 'kim') {
+    part(head, sphere(0.2), L.hair, 0, 0.12, -0.3);                                   // Zopf
+    part(head, new THREE.TorusGeometry(0.33, 0.025, 8, 24, Math.PI), '#1f2937', 0, 0.02, 0, 0.01);
+    for (const s of [-1, 1]) part(head, new THREE.CylinderGeometry(0.09, 0.09, 0.07, 16).rotateZ(Math.PI / 2), '#1f2937', s * 0.31, 0, 0);
+    part(root, new THREE.TorusGeometry(0.17, 0.07, 8, 20).rotateX(Math.PI / 2), '#0f766e', 0, 1.37, -0.04);   // Kapuze
+  } else {
+    for (const s of [-1, 1]) part(head, new THREE.TorusGeometry(0.075, 0.013, 8, 20), '#111111', s * 0.1, 0, 0.285, 0);
+    part(head, new THREE.BoxGeometry(0.06, 0.014, 0.014), '#111111', 0, 0.01, 0.295, 0);
+    const folder = group(root, 0.24, 1.0, 0.3);
+    folder.rotation.set(-0.2, -0.3, 0.1);
+    part(folder, new THREE.BoxGeometry(0.32, 0.42, 0.09), C.indigo);
+    part(folder, new THREE.BoxGeometry(0.16, 0.1, 0.01), '#ffffff', 0, 0.08, 0.05, 0);
+  }
+  const mark = group(root, 0, 2.35, 0);                                               // Ausrufezeichen: hat etwas zu sagen
+  part(mark, new THREE.CylinderGeometry(0.09, 0.05, 0.34, 14), C.gold, 0, 0.2, 0);
+  part(mark, sphere(0.065), C.gold, 0, -0.08, 0);
+  root.userData.update = (n, P, t, news) => {
+    const near = Math.hypot(P.x - n.x, P.z - n.z) < 6;
+    root.rotation.y = turn(root.rotation.y, near ? Math.atan2(P.x - n.x, P.z - n.z) : -Math.sign(n.x) * 0.5, 0.06);
+    const b = Math.sin(t * 2 + n.x);
+    root.scale.y = 1 + b * 0.008;
+    arms[0].pose(0.05 + b * 0.04, 0.2 + b * 0.05);
+    if (id === 'toni') arms[1].pose(0.5, 1.7); else arms[1].pose(-0.05 - b * 0.04, 0.15);
+    mark.visible = news;
+    mark.position.y = 2.35 + Math.abs(Math.sin(t * 3)) * 0.18;
+    mark.rotation.y = t * 2;
+  };
+  return bake(root);
+}
+
+// Schild über einer Tür
+export function makeSign(text) {
+  const w = 0.9 + text.length * 0.26;
+  return new THREE.Mesh(new THREE.PlaneGeometry(w, 0.8), canvasMat(Math.round(w * 128), 102, c => {
+    const W = c.canvas.width;
+    c.fillStyle = C.indigoDD; c.fillRect(0, 0, W, 102);
+    c.strokeStyle = C.indigoL; c.lineWidth = 5; c.strokeRect(5, 5, W - 10, 92);
+    c.fillStyle = '#ffffff'; c.font = '800 52px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(text, W / 2, 54);
+  }));
+}
+
 export function makeCheck() {
   const g = new THREE.Group();
   const s = new THREE.Shape([[-0.24, 0.02], [-0.14, 0.12], [-0.05, 0.02], [0.17, 0.25], [0.27, 0.15], [-0.05, -0.19]].map(p => new THREE.Vector2(...p)));

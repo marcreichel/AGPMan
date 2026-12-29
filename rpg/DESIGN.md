@@ -29,12 +29,17 @@ Nebenquests, Englisch.
 
 ## Ablauf
 
-1. **Lobby.** Zwei Kollegen als NPCs, keine Gegner. Der erste vergibt Quest 1.
+1. **Lobby.** Kim aus der Entwicklung und Toni aus der Internen Revision, keine Gegner. Kim vergibt
+   Quest 1, Toni Quest 2. Wer etwas zu sagen hat, trägt ein Ausrufezeichen.
 2. **Quest 1, "Bugfix-Freitag".** Im Großraumbüro 5 Software-Bugs beheben und 3 Schwachstellen
-   patchen. Öffnet das Archiv.
+   patchen. Die Tür links öffnet sich beim Annehmen.
 3. **Quest 2, "Offene Punkte".** Im Archiv 3 Checklisten abhaken und 2 Revisionsfeststellungen
-   beheben. IT-Incidents laufen dort herum. Öffnet die Boss-Arena.
-4. **Boss: Major Incident.** Danach erscheint das Testat. Einsammeln beendet den Abschnitt.
+   beheben. IT-Incidents laufen dort herum. Tür rechts, öffnet sich beim Annehmen.
+4. **Boss: Major Incident.** Tür geradeaus, offen nach der Abgabe von Quest 2. Danach erscheint das
+   Testat. Einsammeln beendet den Abschnitt, man kann aber weiterspielen.
+
+Wer die Lobby betritt, bekommt volle Schilde und volle Kapazität. Leer geräumte Bereiche füllen sich
+dann wieder, der Boss beginnt von vorn. Gegner verlassen ihren Bereich nicht.
 
 ## Steuerung
 
@@ -107,9 +112,11 @@ hintereinander ohne Bodenkontakt zu erwischen, vervielfacht die XP.
 - Fehlt Kaffee in der Arena, erscheint nach 7 s neuer auf einer der Plattformen.
 - Der Sieg gibt 2000 XP.
 
-Simulierte Kämpfe mit einfachen Bots, je 200, ohne Skills und mit 3 Schilden: Wer Abstand hält
+Simulierte Kämpfe mit einfachen Bots, je 200, ohne Skills und mit 3 Schilden. Wer Abstand hält
 und nur wirft, gewinnt 195-mal und braucht im Schnitt 93 s. Wer draufspringt und dann ausweicht,
 braucht 36 s, gewinnt aber nur 51-mal. Wer nur auf ihm herumhüpft, verliert immer.
+Mit allen fünf Skills, je 100 Kämpfe: Werfen gewinnt immer und braucht 43 s, Draufspringen gewinnt
+72-mal und braucht 19 s.
 
 ### Gegenstände
 
@@ -117,23 +124,25 @@ Compliance-Punkt gibt 10 XP. Kaffee gibt 45 Kapazität. Backup stellt einen Schi
 
 ### Level und Skills
 
-XP gesamt für Level 2 bis 6: 300, 700, 1200, 1800, 2500. Jede Quest gibt 300 XP. Mit den
-Quest-Gegnern und 3 IT-Incidents kommt man ohne Combos auf 2860 XP, also auf Level 6 vor dem Boss.
-Jeder Aufstieg gibt einen Punkt, bei Level 6 sind damit alle fünf Skills gelernt.
+XP gesamt für Level 2 bis 6: 300, 700, 1200, 1800, 2500. Jede Quest gibt 300 XP, dazu 25 je
+abgehaktem Punkt einer Checkliste. Die Quest-Gegner allein bringen 2780 XP, ohne Combos und ohne
+IT-Incidents. Damit ist man vor dem Boss auf Level 6.
+Jeder Aufstieg füllt Schilde und Kapazität auf und gibt einen Punkt, bei Level 6 sind damit alle fünf Skills gelernt.
 
 | Skill | Wirkung |
 |---|---|
 | Schutzschild | +1 Schild |
 | Kapazität | +25 Kapazität |
 | Espresso | Kapazität lädt doppelt so schnell |
-| Dreifach-Haken | 3 Haken pro Wurf, 12° gefächert, gleiche Kosten |
+| Dreifach-Haken | 3 Haken pro Wurf, 12° gefächert, gleiche Kosten. Jeder Wurf verletzt denselben Gegner nur einmal |
 | Schwerer Tritt | Draufspringen macht doppelten Schaden |
 
 ## Annahmen
 
 Darüber haben wir nicht gesprochen, ich habe das Einfachste gewählt:
 
-- Ein Speicherstand, automatisch gespeichert bei Quest-Fortschritt, Aufstieg und Rückkehr in die Lobby.
+- Ein Speicherstand im Browser, automatisch bei jeder Änderung von XP, Skills oder Quests. Nach dem
+  Laden beginnt man in der Lobby.
 - Die vier Bereiche liegen in einer einzigen Karte mit Türen, also ohne Ladezeiten.
 - XP ersetzen die Punkte, es gibt keinen Rekord.
 - Die Ostereier aus dem Browser-Spiel bleiben erst einmal weg.
@@ -141,22 +150,28 @@ Darüber haben wir nicht gesprochen, ich habe das Einfachste gewählt:
 ## Reihenfolge
 
 1. **Testraum** für Bewegung und Kampf mit Software-Bug und Schwachstelle. Fertig.
-2. **Restliche Gegner und Boss.** Fertig zum Ausprobieren, im Menü als Testraum und Boss-Arena.
-   Dazu Kaffee und das Testat. Compliance-Punkte und Backups kommen mit dem Büro.
-3. **RPG-Teil**: XP und Level, Skills, NPCs, Quests, Speichern.
-4. **Büro**: Lobby, Großraumbüro, Archiv und Arena statt des grauen Raums, dazu die Musik.
+2. **Restliche Gegner und Boss.** Fertig, dazu Kaffee und das Testat.
+   Compliance-Punkte und Backups kommen mit dem Büro.
+3. **RPG-Teil**: XP und Level, Skills, NPCs, Quests, Speichern. Fertig zum Ausprobieren, von der ersten
+   Quest bis zum Testat. Der Grundriss des Büros steht, noch als graue Quader.
+4. **Büro einrichten**: Möbel, Böden, Licht, Compliance-Punkte, Backups und die Musik.
 5. **Touch-Steuerung** für Handys, falls gewünscht. War bisher nicht besprochen.
 6. **Einmal komplett durchspielen** und veröffentlichen.
 
 ## Dateien
 
-- `sim.js`: Regeln, Physik, Gegner, Boss, Räume. Kennt Three.js nicht.
+- `sim.js`: Physik, Kampf, Gegner, Boss. Kennt Three.js nicht.
+- `rpg.js`: Level, Skills, Quests, alle Gespräche, Spielstand.
+- `rooms.js`: Räume, Gegner und Türen als Koordinaten.
 - `sim.test.mjs`: Tests dazu.
 - `models.js`: AGPMan, Gegner und Haken als 3D-Modelle.
-- `main.js`: Darstellung, Kamera, Eingabe, Ton.
+- `main.js`: Darstellung, Kamera, Eingabe, Menüs, Ton.
 - `vendor/`: Three.js, unverändert aus dem npm-Paket.
 
 ## Starten
+
+Testraum und Boss-Arena ohne Quests öffnet `agp.start('test')` oder `agp.start('boss')` in der
+Browser-Konsole. Dort wird nichts gespeichert, Neuladen führt zurück zum Spielstand.
 
 Vom Hauptordner des Repos aus, danach <http://localhost:8000/rpg/> öffnen. Ein Doppelklick auf
 die Datei reicht hier nicht, weil Browser JavaScript-Module nur von einem Webserver laden.
