@@ -1,0 +1,163 @@
+# AGPMan RPG: Entwurf für den ersten spielbaren Abschnitt
+
+Stand: 29.12.2026. Ein 3D-Rollenspiel mit den Mechaniken des Browser-Spiels, gebaut mit
+[Three.js](https://threejs.org) und im Browser spielbar. Der erste Abschnitt spielt nur im Büro und ist von Anfang bis Ende spielbar.
+
+## Entschieden
+
+| Thema | Entscheidung |
+|---|---|
+| Umfang | Büro, alle 5 Gegnertypen, ein Boss (Major Incident), XP und Quests |
+| Kamera | Third-Person, frei drehbar, hinter AGPMan |
+| Welt | Lobby als sicherer Treffpunkt, Großraumbüro, Archiv, Boss-Arena. Von Hand entworfen |
+| Angriffe | Nur Draufspringen und Haken werfen, wie im Original |
+| Zielen | Haken fliegt in Blickrichtung von AGPMan und biegt zum nächsten Gegner im Kegel davor ab |
+| Niederlage | Zurück in die Lobby mit vollen Schilden. XP, Level und Quests bleiben, Gegner kommen zurück |
+| Gruben | Kosten einen Schild, danach geht es auf sicherem Boden weiter |
+| Technik | Three.js 0.188, liegt in `vendor/` im Repo. Kein Build-Schritt, keine weiteren Abhängigkeiten |
+| Grafik | Modelle aus einfachen Körpern, im Code gebaut. Vorbild sind die Zeichnungen in `agpman.js` |
+| Animation | Im Code: einzelne Körperteile schwingen, dazu Stauchen und Strecken. Keine Skelette |
+| Ton | Synthesizer aus dem Original: Effekte, Büro- und Boss-Musik |
+| Code | JavaScript. Regeln getrennt von der Grafik, damit Tests in Node laufen |
+| Sprache | Deutsch |
+| Steuerung | Tastatur und Maus, dazu Gamepad |
+| Ausgabe | Webseite, später neben dem Original auf GitHub Pages unter `/rpg/` |
+| Repo | Branch `3d-rpg`, Ordner `rpg/` |
+
+Nicht in diesem Abschnitt: die drei anderen Kulissen, Zero-Day und Der Prüfer, Inventar,
+Nebenquests, Englisch.
+
+## Ablauf
+
+1. **Lobby.** Zwei Kollegen als NPCs, keine Gegner. Der erste vergibt Quest 1.
+2. **Quest 1, "Bugfix-Freitag".** Im Großraumbüro 5 Software-Bugs beheben und 3 Schwachstellen
+   patchen. Öffnet das Archiv.
+3. **Quest 2, "Offene Punkte".** Im Archiv 3 Checklisten abhaken und 2 Revisionsfeststellungen
+   beheben. IT-Incidents laufen dort herum. Öffnet die Boss-Arena.
+4. **Boss: Major Incident.** Danach erscheint das Testat. Einsammeln beendet den Abschnitt.
+
+## Steuerung
+
+| Aktion | Tastatur und Maus | Gamepad |
+|---|---|---|
+| Laufen | WASD | linker Stick |
+| Kamera | Maus | rechter Stick |
+| Springen (halten = höher) | Leertaste | unterer Knopf |
+| Haken werfen | linke Maustaste, X | linker Knopf |
+| Reden | E | oberer Knopf |
+| Skills | Tab | Select |
+| Pause | Esc, P | Start |
+
+## Werte
+
+Alle Startwerte kommen aus `agpman.js`. Umrechnung: 1 Pixel = 4 cm, damit ist AGPMan
+(44 px) 1,76 m groß. Die Werte stehen oben in `sim.js` im Objekt `T`. Im laufenden Spiel
+lassen sie sich in der Browser-Konsole ändern, zum Beispiel `agp.T.run = 9`.
+
+### AGPMan
+
+| Wert | Original | 3D |
+|---|---|---|
+| Lauftempo | 210 px/s | 8,4 m/s |
+| Beschleunigung Boden / Luft | 1900 / 1300 px/s² | 76 / 52 m/s² |
+| Abbremsen | 2100 px/s² | 84 m/s² |
+| Schwerkraft | 1900 px/s² | 76 m/s² |
+| Absprung | 640 px/s | 25,6 m/s, ergibt 4,3 m Höhe |
+| Kurzer Tipp begrenzt auf | 230 px/s | 9,2 m/s |
+| Springen nach der Kante / Eingabe vor der Landung | 0,10 s / 0,13 s | gleich |
+| Abprall vom Gegner | 60 %, mit Sprungtaste 95 % | gleich |
+| Unverwundbar nach Treffer / nach Grube | 1,6 s / 2 s | gleich |
+| Schilde | 3 | 3 |
+| Kapazität | 100, +2,5 pro Sekunde, 10 pro Wurf | gleich |
+| Haken | 460 px/s, 0,9 s Flug, 0,18 s Pause | 18,4 m/s, sonst gleich |
+
+Neu für 3D:
+
+- Ein Ring auf dem Boden zeigt den Landepunkt.
+- Im Fall zieht es AGPMan leicht zu einem Gegner unter ihm, außer man steuert von ihm weg.
+- Der Zielkegel reicht 30° nach jeder Seite und 15 m weit. Ein grüner Ring markiert das Ziel.
+  Gegner hinter Kisten zählen nicht.
+- Wer auf zwei Gegnern gleichzeitig landet, trifft beide. Im Original verletzt einen der zweite.
+- Die Kamera rückt vor Kisten näher heran. Zimmerwände, die im Weg sind, blendet das Spiel aus.
+
+### Gegner
+
+| Gegner | Treffer | XP | Verhalten |
+|---|---|---|---|
+| Software-Bug | 1 | 100 | Krabbelt mit 1,8 m/s, dreht an Kanten und Wänden um |
+| Schwachstelle | 1 | 120 | Schwebt in Wellen um einen Punkt, 2,4 m Ausschlag |
+| IT-Incident | 1 | 150 | Verfolgt ab 12 m Abstand mit 3,5 m/s, hüpft alle 0,9 bis 1,5 s |
+| Revisionsfeststellung | 2 | 250 | Geht mit 1,4 m/s, wirft ab 12 m alle 2,3 bis 3,5 s einen Mängelzettel |
+| Checkliste | 3 | 150 | Steht im Weg, seitliche Berührung kostet einen Schild |
+
+Wie im Original fängt ein Haken Mängelzettel ab, Feuerbälle nicht. Mehrere Gegner
+hintereinander ohne Bodenkontakt zu erwischen, vervielfacht die XP.
+
+### Major Incident
+
+- 30 Lebenspunkte statt 16. Mit "Dreifach-Haken" und "Schwerer Tritt" wäre der Kampf sonst
+  nach wenigen Treffern vorbei. Haken macht 1 Schaden, Draufspringen 2.
+- Läuft mit 2,4 m/s auf AGPMan zu und springt alle 2,6 s mit 28,8 m/s ab.
+- Beim Aufprall fliegen 6 Feuerbälle im Ring nach außen.
+- Ab halber Energie 1,5-faches Tempo, Sprung alle 1,9 s, 8 Feuerbälle.
+- Fehlt Kaffee in der Arena, erscheint nach 7 s neuer.
+
+### Gegenstände
+
+Compliance-Punkt gibt 10 XP. Kaffee gibt 45 Kapazität. Backup stellt einen Schild wieder her.
+
+### Level und Skills
+
+XP gesamt für Level 2 bis 6: 300, 700, 1200, 1800, 2500. Jede Quest gibt 300 XP. Mit den
+Quest-Gegnern und 3 IT-Incidents kommt man ohne Combos auf 2860 XP, also auf Level 6 vor dem Boss.
+Jeder Aufstieg gibt einen Punkt, bei Level 6 sind damit alle fünf Skills gelernt.
+
+| Skill | Wirkung |
+|---|---|
+| Schutzschild | +1 Schild |
+| Kapazität | +25 Kapazität |
+| Espresso | Kapazität lädt doppelt so schnell |
+| Dreifach-Haken | 3 Haken pro Wurf, 12° gefächert, gleiche Kosten |
+| Schwerer Tritt | Draufspringen macht doppelten Schaden |
+
+## Annahmen
+
+Darüber haben wir nicht gesprochen, ich habe das Einfachste gewählt:
+
+- Ein Speicherstand, automatisch gespeichert bei Quest-Fortschritt, Aufstieg und Rückkehr in die Lobby.
+- Die vier Bereiche liegen in einer einzigen Karte mit Türen, also ohne Ladezeiten.
+- XP ersetzen die Punkte, es gibt keinen Rekord.
+- Die Ostereier aus dem Browser-Spiel bleiben erst einmal weg.
+
+## Reihenfolge
+
+1. **Testraum** für Bewegung und Kampf mit Software-Bug und Schwachstelle. Fertig zum
+   Ausprobieren. Weiter geht es erst, wenn sich das gut anfühlt.
+2. **Restliche Gegner und Boss.**
+3. **RPG-Teil**: XP und Level, Skills, NPCs, Quests, Speichern.
+4. **Büro**: Lobby, Großraumbüro, Archiv und Arena statt des grauen Raums, dazu die Musik.
+5. **Touch-Steuerung** für Handys, falls gewünscht. War bisher nicht besprochen.
+6. **Einmal komplett durchspielen** und veröffentlichen.
+
+## Dateien
+
+- `sim.js`: Regeln, Physik, Gegner, Testraum. Kennt Three.js nicht.
+- `sim.test.mjs`: Tests dazu.
+- `models.js`: AGPMan, Gegner und Haken als 3D-Modelle.
+- `main.js`: Darstellung, Kamera, Eingabe, Ton.
+- `vendor/`: Three.js, unverändert aus dem npm-Paket.
+
+## Starten
+
+Vom Hauptordner des Repos aus, danach <http://localhost:8000/rpg/> öffnen. Ein Doppelklick auf
+die Datei reicht hier nicht, weil Browser JavaScript-Module nur von einem Webserver laden.
+
+```sh
+python3 -m http.server
+```
+
+Tests:
+
+```sh
+node rpg/sim.test.mjs
+```

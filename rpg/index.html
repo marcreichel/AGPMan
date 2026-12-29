@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1e1b4b">
+<title>AGPMan RPG – Testraum</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1e1b4b; overflow: hidden; }
+  body { font: 16px/1.45 -apple-system, system-ui, sans-serif; color: #e0e7ff; user-select: none; -webkit-user-select: none; }
+  canvas { display: block; }
+  #hud { position: fixed; inset: 0; pointer-events: none; }
+  #status { position: absolute; left: 20px; top: 18px; padding: 10px 14px; border-radius: 14px; background: rgba(30, 27, 75, .72); }
+  #lives { font-size: 22px; letter-spacing: 3px; line-height: 1.2; }
+  #lives i { font-style: normal; opacity: .25; }
+  #bar { width: 170px; height: 10px; margin-top: 6px; border-radius: 5px; background: rgba(165, 180, 252, .25); overflow: hidden; }
+  #cap { height: 100%; background: #22c55e; transform-origin: left; }
+  #cap.low { background: #f97316; }
+  #xp { position: absolute; right: 20px; top: 18px; padding: 8px 14px; border-radius: 14px; background: rgba(30, 27, 75, .72); color: #fef08a; font-weight: 700; }
+  .pop { position: absolute; left: 0; top: 0; font-weight: 800; font-size: 19px; color: #fef08a; white-space: nowrap;
+         text-shadow: 0 0 4px #1e1b4b, 0 2px 0 #1e1b4b, 0 -1px 0 #1e1b4b, 1px 0 0 #1e1b4b, -1px 0 0 #1e1b4b; }
+  #menu { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(30, 27, 75, .55); }
+  #menu[hidden] { display: none; }
+  #card { max-width: 25em; padding: 26px 32px; border-radius: 20px; background: rgba(30, 27, 75, .93); text-align: center; }
+  h1 { margin: 0 0 4px; font-size: 30px; color: #fff; }
+  p { margin: 0 0 16px; color: #a5b4fc; }
+  dl { display: grid; grid-template-columns: auto auto; gap: 6px 18px; margin: 0 0 20px; text-align: left; }
+  dt { color: #a5b4fc; } dd { margin: 0; }
+  button { font: inherit; font-weight: 700; font-size: 18px; color: #fff; background: #4f46e5; border: 0; border-radius: 12px; padding: 11px 28px; cursor: pointer; }
+  button:hover { background: #6366f1; }
+  button:focus-visible { outline: 3px solid #facc15; outline-offset: 3px; }
+</style>
+</head>
+<body>
+<div id="hud" hidden>
+  <div id="status"><div id="lives"></div><div id="bar"><div id="cap"></div></div></div>
+  <div id="xp"></div>
+</div>
+<div id="menu"><div id="card">
+  <h1 id="title">AGPMan RPG</h1>
+  <p id="sub">Testraum für Bewegung und Kampf</p>
+  <dl>
+    <dt>Laufen</dt><dd>WASD oder Pfeiltasten</dd>
+    <dt>Kamera</dt><dd>Maus</dd>
+    <dt>Springen</dt><dd>Leertaste, halten = höher</dd>
+    <dt>Haken werfen</dt><dd>linke Maustaste oder X</dd>
+    <dt>Pause / Ton</dt><dd>Esc oder P / M</dd>
+    <dt>Gamepad</dt><dd>Sticks, unterer und linker Knopf</dd>
+  </dl>
+  <button id="go" disabled>Lädt …</button>
+</div></div>
+<script>
+  // Module laden nicht per Doppelklick auf die Datei, dann bliebe der Knopf stumm
+  if (location.protocol === 'file:') document.getElementById('sub').textContent = 'Bitte über einen Webserver öffnen, siehe DESIGN.md';
+</script>
+<script type="module" src="main.js"></script>
+</body>
+</html>
