@@ -1,10 +1,12 @@
 // Darstellung, Eingabe und Ton. Die Regeln stehen in sim.js.
 import * as THREE from './vendor/three.module.js';
-import { C, makeCheck, makeEnemy, makeEnemyShot, makeHero, makeItem, makeNpc, mat, turn } from './models.js';
-import { furnish, makeSky, MOODS } from './decor.js';
+import { C, FONT, makeCheck, makeEnemy, makeEnemyShot, makeHero, makeItem, makeNpc, mat, turn } from './models.js';
+import { furnish, makeDust, makeSky, MOODS } from './decor.js';
+import { createPost, makeEnvironment } from './post.js';
 import { freshProgress, LEVELS, levelOf, newsFrom, pointsOf, readSave, saveOf, SKILLS, tracker } from './rpg.js';
 import { createWorld, enterRoom, groundBelow, learn, maxCap, maxLives, npcNear, raycast, step, STEP, T, talk } from './sim.js';
 
+await document.fonts.load('700 20px ' + FONT).catch(() => {});   // Schilder und Poster werden damit gezeichnet
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 // Spielstand im Browser. Im privaten Modus fehlt der Speicher manchmal, dann geht es ohne.
@@ -21,7 +23,7 @@ function autosave() {
   try { localStorage.setItem(SAVE, now); } catch { /* ohne Spielstand */ }
 }
 // Zum Ausprobieren in der Konsole. agp.info zählt Zeichenaufrufe, agp.start('test') öffnet den Testraum, 'boss' die Arena.
-window.agp = { world, T, start };
+window.agp = { world, T, start, look: (y, p = 0.32) => { yaw = y; pitch = p; } };
 
 // ---------------------------------------------------------------------------
 // Szene
@@ -30,28 +32,41 @@ window.agp = { world, T, start };
 let touch = matchMedia('(pointer: coarse)').matches;
 document.body.classList.toggle('touch', touch);
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(touch ? 1.5 : 2, devicePixelRatio));
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });   // geglättet wird in post.js
+let sharp = Math.min(touch ? 1.4 : 1.75, devicePixelRatio);                 // sinkt, wenn das Gerät nicht mitkommt, siehe pace()
 renderer.shadowMap.enabled = true;
+renderer.info.autoReset = false;
+const post = createPost(renderer, !touch);
 agp.info = renderer.info;
 document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog('#2a2058', 40, 95);
+scene.fog = new THREE.Fog('#2a1d55', 30, 130);
+scene.environment = makeEnvironment(renderer);
 const sky = makeSky();
-scene.add(sky);
-const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 120);
+const dust = makeDust();
+scene.add(sky, dust);
+const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 420);
 const hemi = new THREE.HemisphereLight('#e0e7ff', '#4b4a6b', 1.9);
 const fireLight = new THREE.PointLight('#ff8a3c', 0, 16, 1.4);   // Feuerschein des Bosses
 scene.add(hemi, fireLight);
+const fill = new THREE.DirectionalLight('#fff3e6', 0.55);                     // schwaches Licht aus Richtung der Kamera, hält Figuren lesbar
+scene.add(fill, fill.target);
+const pools = [0, 1, 2, 3].map(() => new THREE.PointLight('#ffffff', 0, 22, 1.7));   // die Lampen des Bereichs, in dem AGPMan steht
+scene.add(...pools);
 const sun = new THREE.DirectionalLight('#fff3dc', 2.2);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -22, right: 22, top: 22, bottom: -22, near: 1, far: 70 });
 sun.shadow.bias = -0.0005;
-sun.shadow.normalBias = 0.04;
+sun.shadow.normalBias = 0.05;
+sun.shadow.radius = 3;
 scene.add(sun, sun.target);
 function resize() {
+  // höchstens 2,6 Millionen Bildpunkte: Kanten sind ohnehin geglättet, mehr kostet nur Bilder je Sekunde
+  renderer.setPixelRatio(Math.min(sharp, Math.sqrt(2.6e6 / (innerWidth * innerHeight))));
   renderer.setSize(innerWidth, innerHeight);
+  post.resize();
+  dust.material.uniforms.size.value = innerHeight * renderer.getPixelRatio();
   camera.aspect = innerWidth / innerHeight;
   // hochkant sonst zu schmal: waagrecht mindestens 48 Grad zeigen, senkrecht höchstens 88
   camera.fov = Math.min(88, Math.max(60, 2 * Math.atan(Math.tan(Math.PI * 24 / 180) / camera.aspect) * 180 / Math.PI));
@@ -75,23 +90,23 @@ function gridTexture() {
 }
 const grid = gridTexture();
 const COLORS = { ground: '#9a9cb0', wall: '#6f7190', block: '#b9a58a', plat: '#8b87e8' };
-let roomView = null, walls = [], obstacles = [];
+let roomView = null, walls = [], obstacles = [], lamps = {}, litArea = null;
 const closing = [];   // Türen, die gerade nach unten wegfahren
 function openDoors() {
   for (const w of walls.filter(([s]) => s.kind === 'door' && !world.room.solids.includes(s))) { walls.splice(walls.indexOf(w), 1); closing.push(w[1]); w[1].visible = true; }
 }
 function buildRoom() {
-  if (roomView) { scene.remove(roomView); roomView.traverse(m => m.geometry?.dispose()); }
+  if (roomView) { scene.remove(roomView); roomView.traverse(m => { m.geometry?.dispose(); if (m.isInstancedMesh) m.dispose(); }); }
   closing.length = 0;
   obstacles = world.room.solids.filter(s => s.kind !== 'wall' && s.kind !== 'npc' && s.kind !== 'door');
   if (world.room.name === 'office') {
-    ({ view: roomView, walls } = furnish(world.room));
+    ({ view: roomView, walls, lamps } = furnish(world.room));
     scene.add(roomView);
     return;
   }
   // Testraum und Boss-Arena ohne Möbel, nur mit Raster
   scene.add(roomView = new THREE.Group());
-  walls = [];
+  walls = []; lamps = {};
   for (const s of world.room.solids) {
     const w = s.x1 - s.x0, h = s.y1 - s.y0, d = s.z1 - s.z0;
     const geo = new THREE.BoxGeometry(w, h, d), uv = geo.attributes.uv;
@@ -268,7 +283,7 @@ function banner(text) {
 const FX = {
   point: e => burst(e, 6, C.gold, 3), backup: e => burst(e, 12, C.indigoL, 4),
   jump: e => burst(e, 5, C.indigoL, 2), land: e => burst(e, 6, C.indigoLL, 2.5), puff: e => burst(e, 5, C.green, 3.5),
-  hurt: e => burst(e, 12, '#f87171', 6),
+  hurt: e => { post.hurt = 1; burst(e, 12, '#f87171', 6); },
   stomp: e => { burst(e, 10, '#ffffff', 7); burst(e, 8, ENEMY_COLORS[e.kind] || '#ffffff', 5); },
   hit: e => burst(e, 7, '#ffffff', 5), tick: e => burst(e, 8, C.green, 5),
   fizzle: e => burst(e, 5, e.kind === 'fire' ? '#f97316' : '#ffffff', 3), coffee: e => burst(e, 10, '#d97706', 4),
@@ -312,6 +327,9 @@ function setMode(next) {
   releaseTouch();
   inp.jumpPressed = inp.shootPressed = false;
   for (const id of ['menu', 'talk', 'skills']) $(id).hidden = id !== next;
+  document.body.classList.remove('menu', 'play', 'talk', 'skills');
+  document.body.classList.add(next);
+  document.body.classList.toggle('paused', started);
   if (playing) {
     started = true;
     $('hud').hidden = false;
@@ -326,6 +344,7 @@ function sound() {
 
 function openMenu(title = 'Pause') {
   $('title').textContent = title;
+  $('menu').classList.toggle('long', title.length > 8);
   $('sub').textContent = started || progress ? `Level ${levelOf(world.xp)}, ${world.xp} XP. ${tracker(world).title}` : 'Räum das Büro auf, bevor die Prüfung kommt';
   $('go').textContent = started ? 'Weiter' : progress ? 'Weiterspielen' : 'Spiel starten';
   $('new').textContent = 'Neues Spiel';
@@ -358,6 +377,12 @@ $('new').onclick = () => {
 };
 $('new').onblur = () => { $('new').textContent = 'Neues Spiel'; };
 
+// Taste und Text, auf dem Handy nur der Text
+function keyed(key, text) {
+  const k = document.createElement('kbd');
+  k.textContent = key;
+  return touch ? [text] : [k, text];
+}
 // Gespräch: eine Zeile nach der anderen
 let lines = [];
 function openTalk() {
@@ -372,11 +397,18 @@ function openTalk() {
 function nextLine() {
   if (!lines.length) { setMode('play'); return; }
   $('line').textContent = lines.shift();
-  $('more').textContent = (lines.length ? 'Weiter' : 'Alles klar') + (touch ? '' : ': E');
+  $('more').replaceChildren(...keyed('E', lines.length ? 'Weiter' : 'Alles klar'));
   tone(520, 560, 0.05, 'triangle', 0.04);
 }
 $('talk').onclick = nextLine;
 
+const ICONS = {
+  shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM12 9v6M9 12h6',
+  capacity: 'M3 8h15v8H3zM21 11v2M6 11v2M10 11v2',
+  espresso: 'M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 10h2a2.5 2.5 0 0 1 0 5h-2M8 5V3M12 5V3',
+  triple: 'M2 8l3 3 6-6M8 14l3 3 6-6M14 20l3 3 5-6',
+  stomp: 'M12 3v11M7 10l5 5 5-5M4 20h16',
+};
 function openSkills() {
   setMode('skills');
   drawSkills();
@@ -388,9 +420,11 @@ function drawSkills() {
     : level < LEVELS.length ? `Level ${level}. Nächster Punkt bei ${LEVELS[level]} XP` : `Level ${level}, mehr geht nicht`;
   $('list').replaceChildren(...Object.entries(SKILLS).map(([id, k]) => {
     const b = document.createElement('button'), name = document.createElement('b'), text = document.createElement('span');
-    name.textContent = k.name + (world.skills[id] ? ' ✓' : '');
+    name.textContent = k.name;
     text.textContent = k.text;
+    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${world.skills[id] ? 'M4 13l5 5L20 6' : ICONS[id]}"/></svg>`;
     b.append(name, text);
+    if (world.skills[id]) b.setAttribute('aria-label', `${k.name}, gelernt. ${k.text}`);
     b.className = world.skills[id] ? 'skill has' : 'skill';
     b.setAttribute('aria-disabled', String(!!world.skills[id] || !points));   // bleibt fokussierbar, damit man alles lesen kann
     b.onclick = () => {
@@ -565,13 +599,17 @@ function dropUnseen() {
 }
 
 const tint = new THREE.Color(), eye = new THREE.Vector3(), focus = new THREE.Vector3(world.P.x, 1.5, world.P.z);
-let camDist = 7, hud = '';
-function draw(dt, mix) {
-  const P = world.P, t = world.time;
+const shot = { x: 0, y: 0, z: 0, yaw: Math.PI, pitch: 0, dist: 4, shift: 0, drop: 0 }, look0 = new THREE.Vector3();
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let camDist = 3.7, hud = '', cine = 1;
+// dt steht in Pausen still, real läuft weiter
+function draw(dt, mix, real) {
+  const P = world.P, t = world.time, now = performance.now() / 1000;
   const at = { x: prev.x + (P.x - prev.x) * mix, y: prev.y + (P.y - prev.y) * mix, z: prev.z + (P.z - prev.z) * mix };
   hero.position.set(at.x, at.y, at.z);
-  hero.rotation.y = turn(hero.rotation.y, P.face, 1 - Math.exp(-dt * 18));
-  hero.userData.update(P, t, dt);
+  const facing = mode === 'talk' && npcNear(world);
+  hero.rotation.y = turn(hero.rotation.y, facing ? Math.atan2(facing.x - at.x, facing.z - at.z) : P.face, 1 - Math.exp(-(facing ? real * 0.5 : dt || 1) * 18));
+  hero.userData.update(P, playing ? t : now, real);
 
   const gy = groundBelow(world, at.x, at.y, at.z), show = gy !== null && at.y - gy > 0.15;
   landing.visible = landingRing.visible = show;
@@ -605,7 +643,7 @@ function draw(dt, mix) {
     if (it.kind === 'point' && v.position.distanceToSquared(camera.position) < 9) v.visible = false;   // nicht riesig vor der Linse
   }
   const news = newsFrom(world);
-  for (const n of world.room.npcs || []) syncView(n, () => makeNpc(n.id)).userData.update(n, P, performance.now() / 1000, news === n.id);
+  for (const n of world.room.npcs || []) syncView(n, () => makeNpc(n.id)).userData.update(n, P, now, news === n.id);
   target.visible = false;
   for (const s of world.shots) {
     const v = syncView(s, makeCheck);
@@ -622,11 +660,24 @@ function draw(dt, mix) {
   // Kamera: folgt waagrecht direkt, senkrecht weich, und rückt vor Kisten und Böden näher heran
   const soft = 1 - Math.exp(-dt * 7);
   focus.set(at.x, focus.y + (at.y + 1.5 - focus.y) * soft, at.z);
-  const back = { x: Math.sin(yaw) * Math.cos(pitch), y: Math.sin(pitch), z: Math.cos(yaw) * Math.cos(pitch) };
-  const free = Math.max(1, raycast(obstacles, focus, back, 7.3) - 0.3);
-  camDist = free < camDist ? free : camDist + (free - camDist) * soft;
-  camera.position.copy(eye.copy(focus).addScaledVector(back, camDist));
-  camera.lookAt(focus);
+  // Im Startbild und im Gespräch übernimmt die Regie: scene mischt von der Spielkamera dorthin
+  const other = mode === 'talk' ? npcNear(world) : null, title = mode === 'menu' && !started;
+  if (other) {
+    const mx = (at.x + other.x) / 2, mz = (at.z + other.z) / 2, side = Math.atan2(other.x - at.x, other.z - at.z) + Math.PI / 2;
+    const turned = Math.cos(yaw - side) < 0 ? side + Math.PI : side;       // von der Seite, auf der die Kamera schon steht
+    Object.assign(shot, { x: mx, y: 1.32, z: mz, yaw: turned + Math.sin(yaw - turned) * 0.35, pitch: 0.06, dist: 3.5, shift: 0, drop: 0.1 });
+  } else if (title) Object.assign(shot, { x: at.x, y: 1.2, z: at.z, yaw: Math.PI + 0.5 + Math.sin(now * 0.25) * (calm ? 0 : 0.16), pitch: 0.03, dist: 3.7, shift: camera.aspect > 1 ? 0.2 : 0, drop: camera.aspect > 1 ? 0 : 0.2 });
+  cine += ((other || title ? 1 : 0) - cine) * (1 - Math.exp(-real * 4));
+  const mix2 = (a, b) => a + (b - a) * cine;
+  const cy = turn(yaw, shot.yaw, cine), cp = mix2(pitch, shot.pitch);
+  look0.set(mix2(focus.x, shot.x), mix2(focus.y, shot.y), mix2(focus.z, shot.z));
+  const back = { x: Math.sin(cy) * Math.cos(cp), y: Math.sin(cp), z: Math.cos(cy) * Math.cos(cp) }, reach = mix2(7.3, shot.dist);
+  const free = Math.max(1, raycast(obstacles, look0, back, reach) - 0.3);
+  camDist = free < camDist ? free : camDist + (free - camDist) * (1 - Math.exp(-real * 7));
+  camera.position.copy(eye.copy(look0).addScaledVector(back, camDist));
+  camera.lookAt(look0);
+  if (cine > 0.002) camera.setViewOffset(innerWidth, innerHeight, -shot.shift * cine * innerWidth, shot.drop * cine * innerHeight, innerWidth, innerHeight);
+  else if (camera.view?.enabled) camera.clearViewOffset();
   shake = Math.max(0, shake - dt);
   if (shake) camera.position.add(eye.set(Math.sin(t * 71), Math.sin(t * 83), Math.sin(t * 97)).multiplyScalar(shake * 0.5));
   // Zimmerwände halten die Kamera nicht auf, sondern verschwinden, solange sie die Sicht verdecken
@@ -634,7 +685,7 @@ function draw(dt, mix) {
   const cam = camera.position;
   // Sicht auf beide Schultern und die Mitte prüfen, sonst schneidet eine Wandkante AGPMan halb ab
   const sight = [-0.38, 0, 0.38].map(o => {
-    const from = { x: focus.x + Math.cos(yaw) * o, y: focus.y, z: focus.z - Math.sin(yaw) * o };
+    const from = { x: look0.x + Math.cos(cy) * o, y: look0.y, z: look0.z - Math.sin(cy) * o };
     const d = { x: cam.x - from.x, y: cam.y - from.y, z: cam.z - from.z }, l = Math.hypot(d.x, d.y, d.z) || 1;
     return [from, { x: d.x / l, y: d.y / l, z: d.z / l }, l + 0.5];
   });
@@ -644,34 +695,51 @@ function draw(dt, mix) {
   }
 
   // Licht des Bereichs, weich übergeblendet
-  const mood = MOODS[world.area] || MOODS.lobby, k = 1 - Math.exp(-dt * 2.5);
+  const mood = MOODS[world.area] || MOODS.lobby, k = 1 - Math.exp(-real * 2.5);
   hemi.color.lerp(tint.set(mood[0]), k); hemi.groundColor.lerp(tint.set(mood[1]), k); hemi.intensity += (mood[2] - hemi.intensity) * k;
   sun.color.lerp(tint.set(mood[3]), k); sun.intensity += (mood[4] - sun.intensity) * k;
-  fireLight.intensity = boss?.alive && boss.area === world.area ? 60 + Math.sin(t * 13) * 12 : 0;
+  fill.position.copy(camera.position); fill.target.position.copy(focus);
+  scene.environmentIntensity += (mood[7] - scene.environmentIntensity) * k;
+  // Beim Bereichswechsel gehen die Lampen aus, ziehen um und gehen wieder an
+  const spots = lamps[litArea] || [], here = litArea === world.area;
+  if (!here && pools.every(p => p.intensity < 1)) {
+    litArea = world.area;
+    (lamps[litArea] || []).forEach(([x, y, z], i) => pools[i].position.set(x, y - 0.5, z));
+  }
+  pools.forEach((p, i) => { p.color.set(mood[5]); p.intensity += ((here && spots[i] ? mood[6] * (spots.length === 1 ? 2.2 : 1) : 0) - p.intensity) * (1 - Math.exp(-real * 6)); });
+  fireLight.intensity = boss?.alive && boss.area === world.area ? 30 + Math.sin(t * 13) * 7 : 0;
   if (fireLight.intensity) fireLight.position.set(boss.x, boss.y + 2, boss.z);
   sky.position.copy(camera.position);
-  roomView.userData.update?.(performance.now() / 1000, world);
+  roomView.userData.update?.(now, world);
   for (const g of closing) if (g.position.y > -4.2) g.position.y -= dt * 3; else g.visible = false;
 
   sun.position.set(at.x + 9, at.y + 26, at.z + 7);
   sun.target.position.set(at.x, at.y, at.z);
   updateFx(dt);
 
+  post.hurt = Math.max(0, post.hurt - real * 2.2);
+
   const state = saveOf(world) + P.lives;
   if (state !== hud) {
     hud = state;
     const level = levelOf(world.xp), next = LEVELS[level], from = LEVELS[level - 1], points = pointsOf(world), quest = tracker(world);
-    $('lives').innerHTML = Array.from({ length: maxLives(world) }, (_, i) => i < P.lives ? '🛡️' : '<i>🛡️</i>').join('');
+    $('lives').innerHTML = Array.from({ length: maxLives(world) }, (_, i) => `<svg viewBox="0 0 21 24" class="${i < P.lives ? '' : 'off'}"><path d="M10.5 0 21 3.6v8.200c0 6.300-4.6 10.6-10.5 12.200C4.6 22.400 0 18.100 0 11.800V3.6z"/></svg>`).join('');
     $('lives').setAttribute('aria-label', P.lives + ' Schilde');
-    $('level').textContent = `Level ${level}`;
+    $('level').textContent = level;
+    $('xpbox').setAttribute('aria-label', 'Level ' + level);
     $('xp').textContent = next ? `${world.xp} / ${next} XP` : `${world.xp} XP`;
-    $('xpfill').style.transform = `scaleX(${next ? (world.xp - from) / (next - from) : 1})`;
+    $('xpbox').style.setProperty('--xp', next ? (world.xp - from) / (next - from) : 1);
     $('hint').hidden = points < 1;
     $('hint').textContent = (points === 1 ? '1 Skillpunkt' : points + ' Skillpunkte') + (touch ? ' vergeben' : ': Tab');
-    $('prompt').textContent = touch ? 'Reden' : 'E: Reden';
+    $('prompt').replaceChildren(...keyed('E', 'Reden'));
     $('quest').replaceChildren(...[quest.title, ...quest.lines].map((text, i) => {
-      const el = document.createElement(i ? 'div' : 'b');
-      el.textContent = text;
+      const el = document.createElement(i ? 'div' : 'b'), goal = text.match(/^(\d+)\/(\d+) (.*)/);
+      if (!goal) { el.textContent = text; return el; }
+      const [, n, all, what] = goal, count = document.createElement('em');
+      count.textContent = `${n}/${all}`;
+      el.className = n === all ? 'goal full' : 'goal';
+      el.style.setProperty('--done', n / all);
+      el.append(what, count, document.createElement('i'));
       return el;
     }));
     $('quest').hidden = !world.room.npcs;
@@ -684,13 +752,29 @@ function draw(dt, mix) {
   $('bossbar').hidden = !fight;
   if (fight) $('bosshp').style.transform = `scaleX(${boss.hp / boss.maxHp})`;
   $('intro').hidden = !(world.introT > 0);
-  renderer.render(scene, camera);
+  dust.material.uniforms.t.value = now;
+  renderer.info.reset();
+  post.render(scene, camera);
+}
+
+// Schafft das Gerät keine 50 Bilder je Sekunde, wird das Bild stufenweise gröber, zuletzt ohne Spiegelung
+let slow = 0, frames = 0;
+function pace(ms) {
+  if (!playing || document.hidden || ms > 250) return;
+  slow += ms; frames++;
+  if (frames < 90) return;
+  const avg = slow / frames;
+  slow = frames = 0;
+  if (avg < 20 || (sharp <= 0.8 && !post.fine)) return;
+  if (sharp > 1) sharp = Math.max(1, Math.min(sharp, renderer.getPixelRatio()) - 0.25); else if (post.fine) post.fine = false; else sharp = 0.8;
+  resize();
 }
 
 let last = performance.now(), acc = 0, prev = { ...world.P };
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000);
+  pace(now - last);
   last = now;
   readInput(dt);
   if (playing) for (acc += dt; acc >= STEP; acc -= STEP) {
@@ -706,8 +790,9 @@ function frame(now) {
   }
   autosave();
   music();
-  draw(playing ? dt : 0, playing ? acc / STEP : 1);
+  draw(playing ? dt : 0, playing ? acc / STEP : 1, dt);
 }
 requestAnimationFrame(frame);
 $('go').disabled = false;
-openMenu('AGPMan RPG');
+openMenu('AGPMan');
+$('title').insertAdjacentHTML('beforeend', '<sup>RPG</sup>');

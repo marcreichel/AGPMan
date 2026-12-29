@@ -4,30 +4,51 @@ import * as THREE from './vendor/three.module.js';
 
 export const C = {
   indigo: '#4f46e5', indigoD: '#312e81', indigoDD: '#1e1b4b', indigoL: '#a5b4fc', indigoLL: '#e0e7ff',
-  violet: '#7c3aed', gold: '#facc15', green: '#22c55e', skin: '#f2c6a0', outline: '#12102e',
+  violet: '#7c3aed', gold: '#facc15', green: '#22c55e', skin: '#f2c6a0',
 };
-const outlineMat = new THREE.MeshBasicMaterial({ color: C.outline, side: THREE.BackSide });
+export const FONT = '"Bricolage Grotesque", system-ui, sans-serif';   // liegt in fonts/, main.js wartet darauf
+// Oberflächen: Rauheit, Metall, Leuchtkraft. Leuchtendes überstrahlt später im Bild (post.js).
+const FINISH = {
+  satin: [0.5, 0, 0], matt: [0.85, 0, 0], gloss: [0.2, 0, 0], silk: [0.46, 0, 0], metal: [0.32, 0.9, 0], gold: [0.3, 0.6, 0.18], glow: [1, 0, 2.4], lit: [0.8, 0, 0.12],
+};
 const mats = {};
-export const mat = color => mats[color] ??= newMat(color);
-function newMat(color) {
-  const m = new THREE.MeshToonMaterial({ color });
-  flatMats.add(m);
+export function mat(color, finish = 'satin') {
+  return mats[color + finish] ??= (() => {
+    const surf = FINISH[finish], m = new THREE.MeshStandardMaterial({ color, roughness: surf[0], metalness: surf[1], emissive: color, emissiveIntensity: surf[2] });
+    m.userData.surf = surf;
+    return m;
+  })();
+}
+// Ein Material für alles Zusammengefasste, die Oberfläche steckt in den Ecken. rim: heller Saum, der Figuren vom Hintergrund löst
+function bakedMat(rim) {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true });
+  m.onBeforeCompile = s => {
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 surf; varying vec3 vSurf;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSurf = surf;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vSurf;')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vSurf.x;')
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vSurf.y;')
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * vSurf.z;')
+      .replace('#include <opaque_fragment>', `float rim = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 3.0);
+        outgoingLight += rim * ${rim.toFixed(2)} * (diffuseColor.rgb * 1.4 + vec3(0.2, 0.19, 0.26)) * (0.6 + 0.4 * normal.y);\n#include <opaque_fragment>`);
+  };
+  m.customProgramCacheKey = () => 'baked' + rim;
   return m;
 }
+const figureMat = bakedMat(0.75), thingMat = bakedMat(0.08);
 
-// Fasst alle starren Teile einer Gelenkgruppe zu zwei Meshes zusammen, eins für die Farben und eins für den Umriss.
-// Sonst wären es über 700 Zeichenaufrufe im Testraum. Teile, die sich einzeln bewegen, tragen userData.keep.
-const bakedMat = new THREE.MeshToonMaterial({ vertexColors: true });
-const flatMats = new Set([outlineMat]);
+// Fasst alle starren Teile einer Gelenkgruppe zu einem Mesh zusammen, sonst wären es Tausende Zeichenaufrufe.
+// Teile oder Gruppen, die sich einzeln bewegen, tragen userData.keep.
 function merge(list, material) {
-  const pos = [], nor = [], col = [], idx = [], v = new THREE.Vector3(), n3 = new THREE.Matrix3();
+  const pos = [], nor = [], col = [], sur = [], idx = [], v = new THREE.Vector3(), n3 = new THREE.Matrix3();
   for (const [mesh, m] of list) {
-    const { position: p, normal: n } = mesh.geometry.attributes, first = pos.length / 3, c = mesh.material.color;
+    const { position: p, normal: n } = mesh.geometry.attributes, first = pos.length / 3, c = mesh.material.color, u = mesh.material.userData.surf;
     n3.getNormalMatrix(m);
     for (let i = 0; i < p.count; i++) {
       pos.push(...v.fromBufferAttribute(p, i).applyMatrix4(m));
       nor.push(...v.fromBufferAttribute(n, i).applyMatrix3(n3).normalize());
       col.push(c.r, c.g, c.b);
+      sur.push(...u);
     }
     const ix = mesh.geometry.index;
     for (let i = 0; i < (ix ? ix.count : p.count); i++) idx.push(first + (ix ? ix.getX(i) : i));
@@ -36,6 +57,7 @@ function merge(list, material) {
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('surf', new THREE.Float32BufferAttribute(sur, 3));
   g.setIndex(idx);
   return new THREE.Mesh(g, material);
 }
@@ -44,37 +66,30 @@ export function bake(root, deep = false) {
   const groups = [];
   if (deep) groups.push(root); else root.traverse(o => { if (!o.isMesh) groups.push(o); });
   for (const g of groups) {
-    const body = [], line = [], fixed = c => c.isMesh && !c.userData.keep && flatMats.has(c.material);
+    const list = [];
     (function collect(o, m) {
       for (const c of o.children) {
-        if (!fixed(c) && !(deep && !c.isMesh)) continue;
+        if (c.userData.keep || !(c.isMesh ? c.material.userData.surf : deep)) continue;
         c.updateMatrix();
         const at = m.clone().multiply(c.matrix);
-        if (c.isMesh) (c.material === outlineMat ? line : body).push([c, at]);
+        if (c.isMesh) list.push([c, at]);
         collect(c, at);
       }
     })(g, new THREE.Matrix4());
-    for (const [c] of body.concat(line)) c.removeFromParent();
-    if (body.length) { const b = merge(body, bakedMat); b.castShadow = true; g.add(b); }
-    if (line.length) g.add(merge(line, outlineMat));
+    for (const [c] of list) c.removeFromParent();
+    if (list.length) { const b = merge(list, deep ? thingMat : figureMat); b.castShadow = b.receiveShadow = true; g.add(b); }
   }
   return root;
 }
 
-// Mesh mit dunklem Umriss: dieselbe Form, entlang der Normalen aufgeblasen und von innen gezeichnet
-export function part(parent, geo, color, x = 0, y = 0, z = 0, outline = 0.018) {
-  const m = new THREE.Mesh(geo, mat(color));
+export function part(parent, geo, color, x = 0, y = 0, z = 0, finish) {
+  const m = new THREE.Mesh(geo, mat(color, finish));
   m.position.set(x, y, z);
   m.castShadow = true;
-  if (outline) {
-    const g = geo.clone(), p = g.attributes.position, n = g.attributes.normal;
-    for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) + n.getX(i) * outline, p.getY(i) + n.getY(i) * outline, p.getZ(i) + n.getZ(i) * outline);
-    m.add(new THREE.Mesh(g, outlineMat));
-  }
   parent.add(m);
   return m;
 }
-export const sphere = (r, sx = 1, sy = 1, sz = 1) => new THREE.SphereGeometry(r, 20, 14).scale(sx, sy, sz);
+export const sphere = (r, sx = 1, sy = 1, sz = 1) => new THREE.SphereGeometry(r, 28, 18).scale(sx, sy, sz);
 export const group = (parent, x, y, z) => { const g = new THREE.Group(); g.position.set(x, y, z); parent.add(g); return g; };
 
 // Arm oder Bein: zwei Segmente mit Gelenk, hängt vom Ursprung nach unten
@@ -88,14 +103,15 @@ function limb(parent, x, y, z, l1, l2, r1, r2, color) {
   return { end, pose(a1, a2) { a.rotation.x = -a1; b.rotation.x = a1 - a2; } };
 }
 
-export function canvasMat(w, h, paint) {
+// glow > 0: leuchtet selbst, etwa Bildschirme, sonst nimmt das Bild Licht an
+export function canvasMat(w, h, paint, glow = 0) {
   const cv = document.createElement('canvas');
   cv.width = w; cv.height = h;
   paint(cv.getContext('2d'));
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
-  return new THREE.MeshBasicMaterial({ map: t });
+  return glow ? new THREE.MeshBasicMaterial({ map: t, color: new THREE.Color().setScalar(glow) }) : new THREE.MeshStandardMaterial({ map: t, roughness: 0.6 });
 }
 // AGP-Logo im weißen Kreis, für die Brust und das Testat
 let logoMat = null;
@@ -114,54 +130,99 @@ export const emblem = radius => new THREE.Mesh(new THREE.CircleGeometry(radius, 
 // Böse Augen für Gegner: weiß, Pupille, schräge Braue
 function eyes(parent, y, z, gap, r) {
   for (const s of [-1, 1]) {
-    part(parent, sphere(r, 1, 1.15, 0.6), '#ffffff', s * gap, y, z, 0.01);
-    part(parent, sphere(r * 0.5, 1, 1.15, 0.6), '#111111', s * gap * 0.85, y - r * 0.1, z + r * 0.45, 0);
-    part(parent, new THREE.BoxGeometry(r * 2.1, r * 0.45, r * 0.5), '#111111', s * gap, y + r * 1.15, z + r * 0.25, 0).rotation.z = s * 0.4;
+    part(parent, sphere(r, 1, 1.15, 0.6), '#ffffff', s * gap, y, z);
+    part(parent, sphere(r * 0.5, 1, 1.15, 0.6), '#111111', s * gap * 0.85, y - r * 0.1, z + r * 0.45);
+    part(parent, new THREE.BoxGeometry(r * 2.1, r * 0.45, r * 0.5), '#111111', s * gap, y + r * 1.15, z + r * 0.25).rotation.z = s * 0.4;
   }
+}
+
+// Frisuren, aus einer Kugel geformt. Alle Angaben für einen Kopf mit Radius 1, z zeigt nach vorn.
+// line: Haaransatz als Höhe bei 0, 36, 72 ... 180 Grad von der Stirn zum Nacken, body: Dicke,
+// sweep: Pony fällt zur Seite, lock: teilt die Haare in Strähnen, jede ganze Zahl ist eine Furche, lift: verschiebt einzelne Stellen, etwa für eine Tolle
+const ramp = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const CUTS = {
+  hero: {
+    line: [0.55, 0.5, 0.3, -0.08, -0.42, -0.5], body: 0.1, groove: 0.06,
+    lock: d => Math.atan2(d.x + d.z * 0.22, d.y + 0.55) * 3.4 + 0.5,
+    lift: d => { const k = Math.exp(-(((d.x - 0.08) / 0.5) ** 2)) * ramp(-0.35, 0.62, d.z) * ramp(0.35, 0.75, d.y); const flat = -0.035 * ramp(0.5, 0.34, d.y); return [k * 0.1 + d.x * flat, k * 0.34, k * 0.2 + d.z * flat]; },   // flat: unter dem Band der Maske
+  },
+  kim: {
+    line: [0.62, 0.5, 0.12, -0.12, -0.4, -0.5], body: 0.09, groove: 0.035, sweep: 0.42,
+    lock: d => Math.atan2(d.x, d.y * 0.9 + d.z * 0.42) * 2.6 + 0.5,             // läuft zum Dutt
+    lift: d => { const k = ramp(0.1, 0.8, d.z) * ramp(0.3, 0.7, d.y) * ramp(0.75, -0.2, d.x); return [0, k * 0.13, k * 0.06]; },
+  },
+  toni: {
+    line: [0.56, 0.6, 0.22, -0.05, -0.32, -0.4], body: 0.075, groove: 0.04,
+    lock: d => Math.atan2(d.z + d.x * 0.35, d.y + 0.5) * 3 + 0.2,               // Seitenscheitel
+    lift: d => { const k = ramp(0.42, 0.2, d.x) * ramp(-0.9, -0.2, d.x) * ramp(-0.3, 0.6, d.z) * ramp(0.35, 0.8, d.y); return [-k * 0.05, k * 0.17, k * 0.06]; },
+  },
+};
+function hair(head, r, color, cut) {
+  const { line, body, groove, lock, lift, sweep = 0 } = CUTS[cut], g = new THREE.SphereGeometry(1, 128, 88).rotateY(Math.PI / 2), p = g.attributes.position, d = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    d.fromBufferAttribute(p, i);
+    const az = Math.min(4.999, Math.abs(Math.atan2(d.x, d.z)) / Math.PI * 5), n = Math.floor(az), furrow = Math.abs(Math.sin(lock(d) * Math.PI)) ** 0.55;
+    const edge = line[n] + (line[n + 1] - line[n]) * ramp(0, 1, az - n) - furrow * 0.05 + d.x * sweep * ramp(0, 0.6, d.z);
+    const on = ramp(0, 0.14, d.y - edge), [x, y, z] = lift(d), k = 0.93 + on * (0.07 + body - groove * (1 - furrow));
+    p.setXYZ(i, (d.x * k + x * on) * r, (d.y * k + y * on * (0.86 + furrow * 0.14)) * r, (d.z * k + z * on) * r);
+  }
+  g.computeVertexNormals();
+  return part(head, g, color, 0, 0, 0, 'silk');
 }
 
 export function makeHero() {
   const root = new THREE.Group();
   const legs = [-1, 1].map(s => {
     const l = limb(root, s * 0.15, 0.56, 0, 0.25, 0.22, 0.105, 0.09, '#4338ca');
-    part(l.end, new THREE.CylinderGeometry(0.125, 0.115, 0.14, 16), C.indigoLL, 0, 0.05, 0);
-    part(l.end, sphere(0.13, 1, 0.62, 1.5), C.indigoLL, 0, -0.03, 0.07);
+    part(l.end, new THREE.CylinderGeometry(0.122, 0.112, 0.16, 24), '#f1efff', 0, 0.06);
+    part(l.end, new THREE.TorusGeometry(0.12, 0.016, 8, 24).rotateX(Math.PI / 2), C.gold, 0, 0.14, 0, 'gold');
+    part(l.end, sphere(0.13, 1, 0.62, 1.5), '#f1efff', 0, -0.03, 0.07);
+    part(l.end, sphere(0.132, 1.02, 0.22, 1.52), '#8c86c9', 0, -0.075, 0.07);
     return l;
   });
   const arms = [-1, 1].map(s => {
     const a = limb(root, s * 0.43, 1.28, 0, 0.24, 0.22, 0.09, 0.08, '#4338ca');
-    part(a.end, sphere(0.115), '#ffffff', 0, -0.05, 0);
-    part(a.end, sphere(0.05), '#ffffff', -s * 0.09, -0.03, 0.05, 0.01);   // Daumen
+    part(a.end, new THREE.CylinderGeometry(0.105, 0.09, 0.09, 24), '#f1efff', 0, 0.03);
+    part(a.end, sphere(0.115), '#ffffff', 0, -0.05);
+    part(a.end, sphere(0.05), '#ffffff', -s * 0.09, -0.03, 0.05);   // Daumen
     return a;
   });
 
   const v = (r, y) => new THREE.Vector2(r, y);
-  part(root, new THREE.LatheGeometry([v(0, 0.5), v(0.25, 0.51), v(0.29, 0.62), v(0.32, 0.8), v(0.38, 1.05), v(0.42, 1.24), v(0.38, 1.38), v(0.24, 1.47), v(0, 1.5)], 28).scale(1, 1, 0.66), C.indigo);
-  part(root, new THREE.CylinderGeometry(0.3, 0.24, 0.16, 24).scale(1, 1, 0.72), '#5b21b6', 0, 0.54, 0);
-  part(root, new THREE.CylinderGeometry(0.31, 0.31, 0.1, 24).scale(1, 1, 0.72), C.indigoLL, 0, 0.66, 0);
-  part(root, new THREE.BoxGeometry(0.19, 0.17, 0.06), C.gold, 0, 0.66, 0.23);
+  part(root, new THREE.LatheGeometry([v(0, 0.5), v(0.25, 0.51), v(0.29, 0.62), v(0.32, 0.8), v(0.38, 1.05), v(0.42, 1.24), v(0.38, 1.38), v(0.24, 1.47), v(0, 1.5)], 44).scale(1, 1, 0.66), C.indigo);
+  part(root, new THREE.CylinderGeometry(0.3, 0.24, 0.16, 24).scale(1, 1, 0.72), '#5b21b6', 0, 0.54);
+  part(root, new THREE.CylinderGeometry(0.31, 0.31, 0.1, 24).scale(1, 1, 0.72), C.indigoLL, 0, 0.66);
+  part(root, new THREE.BoxGeometry(0.19, 0.15, 0.06), C.gold, 0, 0.66, 0.23, 'gold');
+  part(root, new THREE.TorusGeometry(0.2, 0.016, 10, 44), C.gold, 0, 1.12, 0.274, 'gold');
+  part(root, new THREE.CylinderGeometry(0.2, 0.2, 0.1, 44).rotateX(Math.PI / 2), C.indigo, 0, 1.12, 0.225);
+  // Kragen des Umhangs mit goldenen Knöpfen
+  part(root, new THREE.TorusGeometry(0.27, 0.06, 12, 40).rotateX(Math.PI / 2).scale(1.05, 1, 0.8), C.violet, 0, 1.425, -0.02).rotation.x = 0.12;
+  for (const s of [-1, 1]) part(root, sphere(0.05, 1, 1, 0.6), C.gold, s * 0.2, 1.39, 0.2, 'gold');
   const logo = emblem(0.2);
-  logo.position.set(0, 1.12, 0.312);
+  logo.position.set(0, 1.12, 0.279);
   root.add(logo);
 
   const head = group(root, 0, 1.76, 0);
   part(head, sphere(0.34), C.skin);
-  part(head, new THREE.SphereGeometry(0.365, 24, 10, 0, Math.PI * 2, 0, Math.PI * 0.46), C.indigoDD, 0, 0.04, -0.03).rotation.x = -0.16;
-  const tuft = part(head, new THREE.ConeGeometry(0.1, 0.28, 12), C.indigoDD, 0, 0.38, 0.12, 0.012);
-  tuft.rotation.x = 1.1;
-  part(head, new THREE.CylinderGeometry(0.352, 0.352, 0.2, 28, 1, true), C.indigo, 0, 0.02, 0, 0);
+  part(head, sphere(0.045, 1, 0.9, 1), '#eab58c', 0, -0.05, 0.335);                    // Nase
+  for (const s of [-1, 1]) part(head, sphere(0.075, 0.55, 1, 0.8), C.skin, s * 0.345, -0.085, -0.01);
+  hair(head, 0.34, '#231d57', 'hero');
+  // Maske: Band über den Haaren, hinten verknotet
+  part(head, new THREE.CylinderGeometry(0.353, 0.353, 0.19, 48, 1, true).scale(1.035, 1, 1.05), '#4f46e5', 0, 0.02, -0.013);
+  part(head, sphere(0.06, 1.1, 1, 0.7), '#4f46e5', 0, 0.02, -0.385);
   for (const s of [-1, 1]) {
-    const tail = part(head, new THREE.BoxGeometry(0.06, 0.13, 0.26), C.indigo, s * 0.07, 0.0, -0.42, 0.01);
-    tail.rotation.set(0.35, s * 0.3, 0);
+    const tail = part(head, new THREE.CapsuleGeometry(0.05, 0.2, 4, 12).translate(0, -0.13, 0).scale(1, 1, 0.35), '#4f46e5', s * 0.02, 0.01, -0.395);
+    tail.rotation.set(0.55, 0, s * 0.42);
+    part(head, new THREE.CapsuleGeometry(0.019, 0.1, 4, 8).rotateZ(Math.PI / 2), '#231d57', s * 0.135, 0.145, 0.315).rotation.set(0, s * 0.4, s * 0.2);
   }
-  const lids = [-1, 1].map(s => part(head, sphere(0.078, 1, 0.95, 0.5), '#ffffff', s * 0.125, 0.02, 0.325, 0.008));
+  const lids = [-1, 1].map(s => part(head, sphere(0.078, 1, 0.95, 0.5), '#ffffff', s * 0.125, 0.02, 0.333, 'lit'));
   for (const l of lids) l.userData.keep = true;   // blinzeln einzeln
   const smile = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.014, 6, 16, Math.PI * 0.7), mat('#7c2d12'));
   smile.position.set(0, -0.12, 0.31); smile.rotation.set(0.35, 0, Math.PI * 1.15);
   head.add(smile);
 
-  const capeGeo = new THREE.PlaneGeometry(1, 1, 6, 8);
-  const cape = new THREE.Mesh(capeGeo, new THREE.MeshToonMaterial({ color: C.violet, side: THREE.DoubleSide }));
+  const capeGeo = new THREE.PlaneGeometry(1, 1, 24, 20);
+  const cape = new THREE.Mesh(capeGeo, new THREE.MeshStandardMaterial({ color: '#7c3aed', roughness: 0.42, side: THREE.DoubleSide }));
   cape.position.set(0, 1.4, -0.31);
   cape.castShadow = true;
   cape.frustumCulled = false;
@@ -189,7 +250,8 @@ export function makeHero() {
     const p = capeGeo.attributes.position, back = 0.12 + speed * 0.75, up = air ? Math.max(-0.3, Math.min(0.9, -P.vy * 0.04)) : 0;
     for (let i = 0; i < p.count; i++) {
       const k = 0.5 - rest[i * 3 + 1], wave = Math.sin(t * 9 - k * 4 + rest[i * 3] * 2) * (0.03 + speed * 0.06) * k;
-      p.setXYZ(i, rest[i * 3] * (0.62 + k * 0.34), -k * (1.12 - speed * 0.25) + k * k * up, -(k * back + wave) - Math.abs(up) * k * 0.3);
+      const u = rest[i * 3], fold = Math.cos(u * 21) * 0.035 * k + (0.25 - u * u) * 0.12 * (1 - k * 0.6);   // Falten, oben um den Rücken gelegt
+      p.setXYZ(i, u * (0.66 + k * 0.4), -k * (1.12 - speed * 0.25) + k * k * up, -(k * back + wave + fold) + 0.02 - Math.abs(up) * k * 0.3);
     }
     p.needsUpdate = true;
     capeGeo.computeVertexNormals();
@@ -204,26 +266,26 @@ export function makeHero() {
 
 function makeBug() {
   const root = new THREE.Group(), body = group(root, 0, 0, 0);
-  part(body, new THREE.SphereGeometry(0.5, 28, 14, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 1.05, 1.1), '#dc2626', 0, 0.24, -0.1);
-  part(body, sphere(0.48, 1, 0.25, 1.08), '#0c0a09', 0, 0.24, -0.1, 0);
-  part(body, new THREE.TorusGeometry(0.52, 0.018, 6, 28, Math.PI).rotateY(Math.PI / 2).scale(1, 1.02, 1.06), '#0c0a09', 0, 0.24, -0.1, 0);   // Naht der Flügel
+  part(body, new THREE.SphereGeometry(0.5, 40, 20, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 1.05, 1.1), '#d81f26', 0, 0.24, -0.1, 'gloss');
+  part(body, sphere(0.48, 1, 0.25, 1.08), '#0c0a09', 0, 0.24, -0.1);
+  part(body, new THREE.TorusGeometry(0.52, 0.018, 6, 28, Math.PI).rotateY(Math.PI / 2).scale(1, 1.02, 1.06), '#0c0a09', 0, 0.24, -0.1);   // Naht der Flügel
   // Punkte liegen flach auf der Kuppel
   for (const [a, e, r] of [[0.7, 0.55, 0.11], [2.3, 0.5, 0.12], [1.5, 0.85, 0.09], [1.45, 0.2, 0.1]]) for (const s of [-1, 1]) {
     const n = new THREE.Vector3(Math.sin(a) * Math.cos(e) * s, Math.sin(e), Math.cos(a) * Math.cos(e));
-    const dot = part(body, sphere(r, 1, 1, 0.18), '#0c0a09', n.x * 0.5, 0.24 + n.y * 0.525, -0.1 + n.z * 0.55, 0);
+    const dot = part(body, sphere(r, 1, 1, 0.18), '#0c0a09', n.x * 0.5, 0.24 + n.y * 0.525, -0.1 + n.z * 0.55);
     dot.lookAt(dot.position.clone().add(n));
   }
   part(body, sphere(0.3, 1.1, 0.95, 0.8), '#18181b', 0, 0.36, 0.42);
   for (const s of [-1, 1]) {
-    const f = part(body, new THREE.CylinderGeometry(0.014, 0.014, 0.3, 6).translate(0, 0.15, 0), '#0c0a09', s * 0.12, 0.58, 0.5, 0);
+    const f = part(body, new THREE.CylinderGeometry(0.014, 0.014, 0.3, 6).translate(0, 0.15, 0), '#0c0a09', s * 0.12, 0.58, 0.5);
     f.rotation.set(0.6, 0, -s * 0.5);
-    part(f, sphere(0.04), '#0c0a09', 0, 0.3, 0, 0);
+    part(f, sphere(0.04), '#0c0a09', 0, 0.3);
   }
   eyes(body, 0.42, 0.63, 0.13, 0.11);
   const legs = [];
   for (const s of [-1, 1]) for (let i = -1; i <= 1; i++) {
     const l = group(root, s * 0.38, 0.24, i * 0.28 - 0.05);
-    part(l, new THREE.CylinderGeometry(0.035, 0.025, 0.34, 8).translate(0, -0.14, 0), '#0c0a09', 0, 0, 0, 0).rotation.z = s * 0.7;
+    part(l, new THREE.CylinderGeometry(0.035, 0.025, 0.34, 8).translate(0, -0.14, 0), '#0c0a09').rotation.z = s * 0.7;
     legs.push([l, i * 2 + (s > 0 ? Math.PI : 0)]);
   }
   root.userData.update = e => {
@@ -239,16 +301,16 @@ function makeVuln() {
   const s = new THREE.Shape(), a = 0.44, b = 0.32, r = 0.14;
   s.moveTo(-a + r, -b); s.lineTo(a - r, -b); s.quadraticCurveTo(a, -b, a, -b + r); s.lineTo(a, b - r); s.quadraticCurveTo(a, b, a - r, b);
   s.lineTo(-a + r, b); s.quadraticCurveTo(-a, b, -a, b - r); s.lineTo(-a, -b + r); s.quadraticCurveTo(-a, -b, -a + r, -b);
-  part(root, new THREE.ExtrudeGeometry(s, { depth: 0.26, bevelSize: 0.03, bevelThickness: 0.03, bevelSegments: 2 }).translate(0, 0, -0.13), '#f97316', 0, 0.34, 0);
+  part(root, new THREE.ExtrudeGeometry(s, { depth: 0.26, bevelSize: 0.05, bevelThickness: 0.05, bevelSegments: 5, curveSegments: 10 }).translate(0, 0, -0.13), '#f97316', 0, 0.34, 0, 'silk');
   const shackle = group(root, -0.24, 0.66, 0);                       // offener Bügel, am linken Schenkel aufgeschwenkt
   shackle.rotation.y = -0.5;
-  part(shackle, new THREE.TorusGeometry(0.24, 0.06, 10, 20, Math.PI), '#94a3b8', 0.24, 0.14, 0);
-  part(shackle, new THREE.CylinderGeometry(0.06, 0.06, 0.2, 12), '#94a3b8', 0, 0.06, 0);
+  part(shackle, new THREE.TorusGeometry(0.24, 0.06, 10, 20, Math.PI), '#dfe4f0', 0.24, 0.14, 0, 'metal');
+  part(shackle, new THREE.CylinderGeometry(0.06, 0.06, 0.2, 12), '#dfe4f0', 0, 0.06, 0, 'metal');
   for (const [x, y, rz] of [[0.2, 0.54, 0.5], [0.2, 0.38, -0.6], [0.2, 0.2, 0.45]]) {   // Riss
-    part(root, new THREE.BoxGeometry(0.035, 0.22, 0.02), '#431407', x, y, 0.165, 0).rotation.z = rz;
+    part(root, new THREE.BoxGeometry(0.035, 0.22, 0.02), '#431407', x, y, 0.165).rotation.z = rz;
   }
   eyes(root, 0.36, 0.17, 0.15, 0.12);
-  const wingMat = new THREE.MeshToonMaterial({ color: '#ffedd5', transparent: true, opacity: 0.75, side: THREE.DoubleSide });
+  const wingMat = new THREE.MeshStandardMaterial({ color: '#ffedd5', transparent: true, opacity: 0.75, side: THREE.DoubleSide });
   const wings = [-1, 1].map(k => {
     const w = group(root, k * 0.42, 0.5, -0.05);
     const m = new THREE.Mesh(new THREE.CircleGeometry(0.36, 24).scale(1, 0.55, 1).translate(k * 0.36, 0, 0), wingMat);
@@ -264,11 +326,12 @@ function makeVuln() {
 }
 
 // Flamme: Tropfen mit Farbverlauf, dessen Spitze im Vertex-Takt züngelt
-const FIRE = ['#fff7c2', '#fde047', '#fb923c', '#ea580c', '#b91c1c'].map(c => new THREE.Color(c));
+// Heller als Weiß, damit es überstrahlt
+const FIRE = [['#fff7c2', 2.2], ['#fdd447', 2], ['#fb8a2c', 1.8], ['#ea4a0c', 1.6], ['#b91c1c', 1.2]].map(([c, k]) => new THREE.Color(c).multiplyScalar(k));
 const fireMat = new THREE.MeshBasicMaterial({ vertexColors: true });
 function flame(parent, r, h, x = 0, z = 0) {
   const pts = [[0, 0], [0.55, 0.02], [0.88, 0.12], [1, 0.27], [0.9, 0.44], [0.66, 0.62], [0.38, 0.79], [0.16, 0.92], [0, 1]];
-  const geo = new THREE.LatheGeometry(pts.map(([a, b]) => new THREE.Vector2(a * r, b * h)), 18);
+  const geo = new THREE.LatheGeometry(pts.map(([a, b]) => new THREE.Vector2(a * r, b * h)), 30);
   const p = geo.attributes.position, col = new Float32Array(p.count * 3), c = new THREE.Color();
   for (let i = 0; i < p.count; i++) {
     const k = Math.min(3.999, p.getY(i) / h * 4.4);
@@ -297,7 +360,7 @@ function makeFire(size) {
   }
   const face = group(body, 0, 0, 0);
   eyes(face, 0.46 * size, 0.46 * size, 0.15 * size, 0.1 * size);
-  part(face, sphere(0.09 * size, 1.2, 0.7, 0.4), '#7f1d1d', 0, 0.25 * size, 0.5 * size, 0);
+  part(face, sphere(0.09 * size, 1.2, 0.7, 0.4), '#7f1d1d', 0, 0.25 * size, 0.5 * size);
   root.userData.update = (e, P) => {
     root.rotation.y = turn(root.rotation.y, Math.atan2(P.x - e.x, P.z - e.z), 0.12);
     for (const f of flames) f(e.t);
@@ -313,7 +376,7 @@ function makeBoss() {
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.5), canvasMat(144, 80, c => {
     c.fillStyle = '#7f1d1d'; c.fillRect(0, 0, 144, 80);
     c.strokeStyle = '#ffffff'; c.lineWidth = 6; c.strokeRect(6, 6, 132, 68);
-    c.fillStyle = '#ffffff'; c.font = '900 54px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillStyle = '#ffffff'; c.font = '900 54px ' + FONT; c.textAlign = 'center'; c.textBaseline = 'middle';
     c.fillText('P1', 72, 43);
   }));
   sign.position.set(0, 3.5, 0);
@@ -328,35 +391,35 @@ function makeFinding() {
     part(l.end, sphere(0.1, 1, 0.6, 1.5), '#111827', 0, -0.02, 0.05);
     return l;
   });
-  part(root, new THREE.CylinderGeometry(0.27, 0.33, 0.62, 20).scale(1, 1, 0.72), '#64748b', 0, 0.76, 0);
-  part(root, new THREE.ConeGeometry(0.13, 0.3, 3).rotateX(Math.PI).rotateY(Math.PI).scale(1, 1, 0.3), '#ffffff', 0, 0.93, 0.2, 0);
-  part(root, new THREE.OctahedronGeometry(0.07).scale(0.7, 2.6, 0.5), '#dc2626', 0, 0.84, 0.25, 0.008);
+  part(root, new THREE.CylinderGeometry(0.27, 0.33, 0.62, 20).scale(1, 1, 0.72), '#64748b', 0, 0.76);
+  part(root, new THREE.ConeGeometry(0.13, 0.3, 3).rotateX(Math.PI).rotateY(Math.PI).scale(1, 1, 0.3), '#ffffff', 0, 0.93, 0.2);
+  part(root, new THREE.OctahedronGeometry(0.07).scale(0.7, 2.6, 0.5), '#dc2626', 0, 0.84, 0.25);
   const arms = [-1, 1].map(s => {
     const a = limb(root, s * 0.33, 0.98, 0, 0.17, 0.16, 0.075, 0.065, '#64748b');
-    part(a.end, sphere(0.085), '#e8b892', 0, -0.03, 0);
+    part(a.end, sphere(0.085), '#e8b892', 0, -0.03);
     return a;
   });
   // Klemmbrett in der linken Hand
   const board = group(root, 0.27, 0.78, 0.36);
   board.rotation.set(-0.35, -0.25, 0);
   part(board, new THREE.BoxGeometry(0.36, 0.46, 0.03), '#92400e');
-  part(board, new THREE.BoxGeometry(0.29, 0.36, 0.02), '#ffffff', 0, -0.02, 0.02, 0);
-  part(board, new THREE.BoxGeometry(0.14, 0.06, 0.05), '#94a3b8', 0, 0.21, 0.02, 0.008);
+  part(board, new THREE.BoxGeometry(0.29, 0.36, 0.02), '#ffffff', 0, -0.02, 0.02);
+  part(board, new THREE.BoxGeometry(0.14, 0.06, 0.05), '#94a3b8', 0, 0.21, 0.02);
   redCross(board, 0.2, 0.035);
 
   const head = group(root, 0, 1.3, 0);
   part(head, sphere(0.25), '#e8b892');
-  part(head, new THREE.SphereGeometry(0.265, 20, 8, 0, Math.PI * 2, 0, Math.PI * 0.45), '#57534e', 0, 0.02, -0.03).rotation.x = -0.3;
+  hair(head, 0.25, '#57534e', 'toni');
   for (const s of [-1, 1]) {
-    part(head, new THREE.TorusGeometry(0.085, 0.014, 8, 20), '#111111', s * 0.1, 0.02, 0.24, 0);
-    part(head, sphere(0.035, 1, 1, 0.5), '#111111', s * 0.095, 0.015, 0.24, 0);
-    part(head, new THREE.BoxGeometry(0.13, 0.025, 0.03), '#44403c', s * 0.1, 0.135, 0.22, 0).rotation.z = s * 0.35;
+    part(head, new THREE.TorusGeometry(0.085, 0.014, 8, 20), '#111111', s * 0.1, 0.02, 0.24);
+    part(head, sphere(0.035, 1, 1, 0.5), '#111111', s * 0.095, 0.015, 0.24);
+    part(head, new THREE.BoxGeometry(0.13, 0.025, 0.03), '#44403c', s * 0.1, 0.135, 0.22).rotation.z = s * 0.35;
   }
-  part(head, new THREE.BoxGeometry(0.14, 0.018, 0.02), '#7f1d1d', 0, -0.12, 0.225, 0).rotation.z = 0.12;
+  part(head, new THREE.BoxGeometry(0.14, 0.018, 0.02), '#7f1d1d', 0, -0.12, 0.225).rotation.z = 0.12;
   const hat = group(head, 0, 0.17, -0.01);
   part(hat, new THREE.CylinderGeometry(0.34, 0.34, 0.035, 24), '#1f2937');
-  part(hat, new THREE.CylinderGeometry(0.2, 0.22, 0.24, 24), '#1f2937', 0, 0.13, 0);
-  part(hat, new THREE.CylinderGeometry(0.224, 0.226, 0.05, 24), '#7f1d1d', 0, 0.045, 0, 0);
+  part(hat, new THREE.CylinderGeometry(0.2, 0.22, 0.24, 24), '#1f2937', 0, 0.13);
+  part(hat, new THREE.CylinderGeometry(0.224, 0.226, 0.05, 24), '#7f1d1d', 0, 0.045);
 
   root.userData.update = e => {
     root.rotation.y = turn(root.rotation.y, e.dir, 0.15);
@@ -370,20 +433,20 @@ function makeFinding() {
   return root;
 }
 function redCross(parent, size, z) {
-  for (const s of [-1, 1]) part(parent, new THREE.BoxGeometry(size * 1.2, size * 0.14, 0.012), '#dc2626', 0, -0.02, z, 0).rotation.z = s * 0.8;
+  for (const s of [-1, 1]) part(parent, new THREE.BoxGeometry(size * 1.2, size * 0.14, 0.012), '#dc2626', 0, -0.02, z).rotation.z = s * 0.8;
 }
 
 function makeChecklist() {
   const root = new THREE.Group(), body = group(root, 0, 0.12, 0);
   for (const s of [-1, 1]) part(root, sphere(0.13, 1, 0.7, 1.4), '#1f2937', s * 0.28, 0.08, 0.04);
-  part(body, new THREE.BoxGeometry(1.2, 1.28, 0.16), '#b45309', 0, 0.64, 0, 0.025);
-  part(body, new THREE.BoxGeometry(0.98, 1.06, 0.03), '#f8fafc', 0, 0.6, 0.09, 0);
-  part(body, new THREE.BoxGeometry(0.48, 0.2, 0.12), '#94a3b8', 0, 1.27, 0.06, 0.018);
+  part(body, new THREE.BoxGeometry(1.2, 1.28, 0.16), '#b45309', 0, 0.64);
+  part(body, new THREE.BoxGeometry(0.98, 1.06, 0.03), '#f8fafc', 0, 0.6, 0.09);
+  part(body, new THREE.BoxGeometry(0.48, 0.2, 0.12), '#94a3b8', 0, 1.27, 0.06);
   const checks = [0, 1, 2].map(i => {
     const y = 0.68 - i * 0.22;
-    part(body, new THREE.BoxGeometry(0.17, 0.17, 0.02), '#475569', -0.32, y, 0.105, 0);
-    part(body, new THREE.BoxGeometry(0.12, 0.12, 0.022), '#ffffff', -0.32, y, 0.107, 0);
-    part(body, new THREE.BoxGeometry(0.48, 0.065, 0.02), '#cbd5e1', 0.12, y, 0.105, 0);
+    part(body, new THREE.BoxGeometry(0.17, 0.17, 0.02), '#475569', -0.32, y, 0.105);
+    part(body, new THREE.BoxGeometry(0.12, 0.12, 0.022), '#ffffff', -0.32, y, 0.107);
+    part(body, new THREE.BoxGeometry(0.48, 0.065, 0.02), '#cbd5e1', 0.12, y, 0.105);
     const c = makeCheck();
     c.scale.setScalar(0.55);
     c.position.set(-0.3, y + 0.02, 0.15);
@@ -404,7 +467,7 @@ export const makeEnemy = kind => bake(MAKERS[kind]());
 export function makeEnemyShot(kind) {
   const g = new THREE.Group();
   if (kind === 'paper') {
-    part(g, new THREE.BoxGeometry(0.4, 0.5, 0.03), '#ffffff', 0, 0, 0, 0.025);
+    part(g, new THREE.BoxGeometry(0.4, 0.5, 0.03), '#ffffff');
     redCross(g, 0.26, 0.022);
     redCross(g, 0.26, -0.022);
     g.userData.update = q => g.rotation.set(q.t * 7, q.t * 4, 0);
@@ -419,8 +482,8 @@ export function makeEnemyShot(kind) {
 export function makeItem(kind) {
   const g = new THREE.Group(), body = group(g, 0, 0.45, 0);
   if (kind === 'point') {
-    part(body, new THREE.CylinderGeometry(0.27, 0.27, 0.07, 24).rotateX(Math.PI / 2), C.gold);
-    part(body, new THREE.TorusGeometry(0.25, 0.028, 6, 24), '#ca8a04', 0, 0, 0, 0);
+    part(body, new THREE.CylinderGeometry(0.27, 0.27, 0.07, 40).rotateX(Math.PI / 2), '#f7b733', 0, 0, 0, 'gold');
+    for (const k of [-1, 1]) part(body, new THREE.TorusGeometry(0.245, 0.028, 10, 40), '#ffd166', 0, 0, k * 0.03, 'gold');
     for (const k of [0, Math.PI]) {
       const c = makeCheck();
       c.scale.setScalar(0.68); c.rotation.y = k; c.position.set(0, -0.01, Math.cos(k) * 0.045);
@@ -433,15 +496,15 @@ export function makeItem(kind) {
   if (kind === 'backup') {
     // 3,5-Zoll-Diskette
     part(body, new THREE.BoxGeometry(0.52, 0.52, 0.07), C.indigo);
-    part(body, new THREE.BoxGeometry(0.26, 0.17, 0.09), '#cbd5e1', 0.03, 0.17, 0, 0);
-    part(body, new THREE.BoxGeometry(0.06, 0.11, 0.1), C.indigoDD, 0.08, 0.17, 0, 0);
-    part(body, new THREE.BoxGeometry(0.36, 0.22, 0.085), '#f8fafc', 0, -0.12, 0, 0);
-    for (const y of [-0.08, -0.14]) part(body, new THREE.BoxGeometry(0.26, 0.02, 0.09), C.indigoL, 0, y, 0, 0);
+    part(body, new THREE.BoxGeometry(0.26, 0.17, 0.09), '#cbd5e1', 0.03, 0.17);
+    part(body, new THREE.BoxGeometry(0.06, 0.11, 0.1), C.indigoDD, 0.08, 0.17);
+    part(body, new THREE.BoxGeometry(0.36, 0.22, 0.085), '#f8fafc', 0, -0.12);
+    for (const y of [-0.08, -0.14]) part(body, new THREE.BoxGeometry(0.26, 0.02, 0.09), C.indigoL, 0, y);
     g.userData.update = it => { body.rotation.y = Math.sin(it.t * 1.5) * 0.9; body.position.y = 0.5 + Math.sin(it.t * 2) * 0.08; };
   } else if (kind === 'coffee') {
     part(body, new THREE.CylinderGeometry(0.25, 0.21, 0.42, 24), '#ffffff');
-    part(body, new THREE.CylinderGeometry(0.215, 0.215, 0.02, 24), '#5b3416', 0, 0.21, 0, 0);
-    part(body, new THREE.TorusGeometry(0.12, 0.035, 8, 20), '#ffffff', 0.29, 0, 0);
+    part(body, new THREE.CylinderGeometry(0.215, 0.215, 0.02, 24), '#5b3416', 0, 0.21);
+    part(body, new THREE.TorusGeometry(0.12, 0.035, 8, 20), '#ffffff', 0.29);
     const logo = emblem(0.13);
     logo.position.set(0, 0, 0.245);
     body.add(logo);
@@ -457,7 +520,7 @@ export function makeItem(kind) {
       logo.position.z = k * 0.07;
       logo.rotation.y = k < 0 ? Math.PI : 0;
       body.add(logo);
-      part(body, new THREE.BoxGeometry(0.26, 0.95, 0.04), k < 0 ? C.indigo : C.violet, k * 0.26, -1, -0.0, 0.015).rotation.z = k * 0.2;
+      part(body, new THREE.BoxGeometry(0.26, 0.95, 0.04), k < 0 ? C.indigo : C.violet, k * 0.26, -1).rotation.z = k * 0.2;
     }
     g.userData.update = it => {
       g.visible = it.t > 1.4;
@@ -482,42 +545,52 @@ export function makeNpc(id) {
     part(l.end, sphere(0.11, 1, 0.6, 1.5), '#f8fafc', 0, -0.02, 0.05);
   }
   const v = (a, b) => new THREE.Vector2(a, b);
-  part(root, new THREE.LatheGeometry([v(0, 0.56), v(0.27, 0.57), v(0.29, 0.75), v(0.31, 1.05), v(0.33, 1.2), v(0.26, 1.34), v(0.12, 1.4), v(0, 1.4)], 24).scale(1, 1, 0.68), L.top);
+  part(root, new THREE.LatheGeometry([v(0, 0.56), v(0.27, 0.57), v(0.29, 0.75), v(0.31, 1.05), v(0.33, 1.2), v(0.26, 1.34), v(0.12, 1.4), v(0, 1.4)], 40).scale(1, 1, 0.68), L.top);
   const arms = [-1, 1].map(s => {
     const a = limb(root, s * 0.36, 1.2, 0, 0.23, 0.2, 0.085, 0.075, L.top);
-    part(a.end, sphere(0.085), L.skin, 0, -0.04, 0);
+    part(a.end, sphere(0.085), L.skin, 0, -0.04);
     return a;
   });
   // Dienstausweis am Band
-  part(root, new THREE.BoxGeometry(0.02, 0.34, 0.01), C.indigo, -0.05, 1.13, 0.225, 0).rotation.z = 0.2;
-  part(root, new THREE.BoxGeometry(0.02, 0.34, 0.01), C.indigo, 0.05, 1.13, 0.225, 0).rotation.z = -0.2;
-  part(root, new THREE.BoxGeometry(0.15, 0.2, 0.02), '#ffffff', 0, 0.92, 0.24, 0.01);
-  part(root, new THREE.BoxGeometry(0.09, 0.09, 0.01), C.indigoL, 0, 0.94, 0.255, 0);
+  part(root, new THREE.BoxGeometry(0.02, 0.34, 0.01), C.indigo, -0.05, 1.13, 0.225).rotation.z = 0.2;
+  part(root, new THREE.BoxGeometry(0.02, 0.34, 0.01), C.indigo, 0.05, 1.13, 0.225).rotation.z = -0.2;
+  part(root, new THREE.BoxGeometry(0.15, 0.2, 0.02), '#ffffff', 0, 0.92, 0.24);
+  part(root, new THREE.BoxGeometry(0.09, 0.09, 0.01), C.indigoL, 0, 0.94, 0.255);
 
   const head = group(root, 0, 1.62, 0);
   part(head, sphere(0.29), L.skin);
-  part(head, new THREE.SphereGeometry(0.312, 22, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), L.hair, 0, 0.03, -0.04).rotation.x = -0.4;
+  part(head, sphere(0.04, 1, 0.9, 1), L.skin, 0, -0.045, 0.285);
+  for (const s of [-1, 1]) part(head, sphere(0.062, 0.55, 1, 0.8), L.skin, s * 0.29, -0.03, -0.01);
+  hair(head, 0.29, L.hair, id);
   for (const s of [-1, 1]) {
-    part(head, sphere(0.042, 1, 1.25, 0.5), '#1c1917', s * 0.1, 0.0, 0.275, 0);
-    part(head, new THREE.BoxGeometry(0.1, 0.02, 0.02), L.hair, s * 0.1, 0.1, 0.27, 0);
+    part(head, sphere(0.042, 1, 1.25, 0.5), '#1c1917', s * 0.1, 0.0, 0.275);
+    part(head, new THREE.BoxGeometry(0.1, 0.02, 0.02), L.hair, s * 0.1, 0.1, 0.27);
   }
-  part(head, new THREE.TorusGeometry(0.08, 0.012, 6, 14, Math.PI * 0.7).rotateZ(Math.PI * 1.15), '#7c2d12', 0, -0.08, 0.265, 0).rotation.x = 0.3;
+  part(head, new THREE.TorusGeometry(0.08, 0.012, 6, 14, Math.PI * 0.7).rotateZ(Math.PI * 1.15), '#7c2d12', 0, -0.08, 0.265).rotation.x = 0.3;
   if (id === 'kim') {
-    part(head, sphere(0.2), L.hair, 0, 0.12, -0.3);                                   // Zopf
-    part(head, new THREE.TorusGeometry(0.33, 0.025, 8, 24, Math.PI), '#1f2937', 0, 0.02, 0, 0.01);
-    for (const s of [-1, 1]) part(head, new THREE.CylinderGeometry(0.09, 0.09, 0.07, 16).rotateZ(Math.PI / 2), '#1f2937', s * 0.31, 0, 0);
+    // Dutt mit Haargummi
+    const bun = sphere(0.15, 1, 1, 0.9), p = bun.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), k = 0.95 + 0.07 * Math.abs(Math.sin(Math.atan2(y, x) * 2 + Math.hypot(x, y) * 14)) ** 0.6;
+      p.setXYZ(i, x * k, y * k, p.getZ(i) * k);
+    }
+    bun.computeVertexNormals();
+    part(head, bun, L.hair, 0, 0.17, -0.38, 'silk').rotation.x = 0.4;
+    part(head, new THREE.TorusGeometry(0.085, 0.028, 10, 28), L.top, 0, 0.13, -0.285).rotation.x = 0.4;
+    part(head, new THREE.TorusGeometry(0.33, 0.025, 8, 24, Math.PI), '#1f2937', 0, 0.02);
+    for (const s of [-1, 1]) part(head, new THREE.CylinderGeometry(0.09, 0.09, 0.07, 16).rotateZ(Math.PI / 2), '#1f2937', s * 0.31);
     part(root, new THREE.TorusGeometry(0.17, 0.07, 8, 20).rotateX(Math.PI / 2), '#0f766e', 0, 1.37, -0.04);   // Kapuze
   } else {
-    for (const s of [-1, 1]) part(head, new THREE.TorusGeometry(0.075, 0.013, 8, 20), '#111111', s * 0.1, 0, 0.285, 0);
-    part(head, new THREE.BoxGeometry(0.06, 0.014, 0.014), '#111111', 0, 0.01, 0.295, 0);
+    for (const s of [-1, 1]) part(head, new THREE.TorusGeometry(0.075, 0.013, 8, 20), '#111111', s * 0.1, 0, 0.285);
+    part(head, new THREE.BoxGeometry(0.06, 0.014, 0.014), '#111111', 0, 0.01, 0.295);
     const folder = group(root, 0.24, 1.0, 0.3);
     folder.rotation.set(-0.2, -0.3, 0.1);
     part(folder, new THREE.BoxGeometry(0.32, 0.42, 0.09), C.indigo);
-    part(folder, new THREE.BoxGeometry(0.16, 0.1, 0.01), '#ffffff', 0, 0.08, 0.05, 0);
+    part(folder, new THREE.BoxGeometry(0.16, 0.1, 0.01), '#ffffff', 0, 0.08, 0.05);
   }
   const mark = group(root, 0, 2.35, 0);                                               // Ausrufezeichen: hat etwas zu sagen
-  part(mark, new THREE.CylinderGeometry(0.09, 0.05, 0.34, 14), C.gold, 0, 0.2, 0);
-  part(mark, sphere(0.065), C.gold, 0, -0.08, 0);
+  part(mark, new THREE.CylinderGeometry(0.09, 0.05, 0.34, 14), C.gold, 0, 0.2);
+  part(mark, sphere(0.065), C.gold, 0, -0.08);
   root.userData.update = (n, P, t, news) => {
     const near = Math.hypot(P.x - n.x, P.z - n.z) < 6;
     root.rotation.y = turn(root.rotation.y, near ? Math.atan2(P.x - n.x, P.z - n.z) : -Math.sign(n.x) * 0.5, 0.06);
@@ -539,7 +612,7 @@ export function makeSign(text) {
     const W = c.canvas.width;
     c.fillStyle = C.indigoDD; c.fillRect(0, 0, W, 102);
     c.strokeStyle = C.indigoL; c.lineWidth = 5; c.strokeRect(5, 5, W - 10, 92);
-    c.fillStyle = '#ffffff'; c.font = '800 52px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillStyle = '#ffffff'; c.font = '800 52px ' + FONT; c.textAlign = 'center'; c.textBaseline = 'middle';
     c.fillText(text, W / 2, 54);
   }));
 }
@@ -547,7 +620,7 @@ export function makeSign(text) {
 export function makeCheck() {
   const g = new THREE.Group();
   const s = new THREE.Shape([[-0.24, 0.02], [-0.14, 0.12], [-0.05, 0.02], [0.17, 0.25], [0.27, 0.15], [-0.05, -0.19]].map(p => new THREE.Vector2(...p)));
-  part(g, new THREE.ExtrudeGeometry(s, { depth: 0.07, bevelEnabled: false }).translate(0, 0, -0.035), C.green, 0, 0, 0, 0.03);
+  part(g, new THREE.ExtrudeGeometry(s, { depth: 0.07, bevelEnabled: false }).translate(0, 0, -0.035), C.green);
   return g;
 }
 

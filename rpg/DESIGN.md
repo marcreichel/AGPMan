@@ -50,7 +50,7 @@ dann wieder, der Boss beginnt von vorn. Gegner verlassen ihren Bereich nicht.
 | Springen (halten = höher) | Leertaste | unterer Knopf | blauer Knopf |
 | Haken werfen | linke Maustaste, X | linker Knopf | grüner Knopf |
 | Reden | E | oberer Knopf | "Reden" antippen |
-| Skills | Tab | Select | Level oben rechts antippen |
+| Skills | Tab | Select | Level oben links antippen |
 | Pause | Esc, P | Start | Pause-Knopf oben |
 | Ton | M | im Menü | im Menü |
 
@@ -174,16 +174,29 @@ Darüber haben wir nicht gesprochen, ich habe das Einfachste gewählt:
 5. **Touch-Steuerung** für Handys, quer und hochkant. Fertig zum Ausprobieren.
 6. **Einmal komplett durchspielen** und veröffentlichen.
 
+## Aussehen
+
+Ein Büro bei Abendlicht, Figuren wie aus lackiertem Vinyl. Keine schwarzen Umrisse: Ein heller Saum und das Licht lösen die Figuren vom Hintergrund.
+
+- Oberflächen heißen in `models.js` `satin`, `matt`, `silk`, `gloss`, `metal`, `gold`, `lit` und `glow`. Kanten sind rund, `box()` in `decor.js` macht das.
+- Jeder Bereich hat eigenes Licht (`MOODS`), eigene Lampen (`LAMPS`) und eine eigene Wandverkleidung (`CLAD`).
+- Böden in Lobby, Archiv und Arena spiegeln. Auf Handys sind Spiegelung und Kontaktschatten aus.
+- Wird das Spiel langsamer als 50 Bilder je Sekunde, senkt `pace()` in `main.js` erst die Auflösung und schaltet dann die Spiegelung ab.
+- Schrift: Bricolage Grotesque, auch auf Schildern und Postern. Gold ist für Wichtiges reserviert: Hauptknopf, Fortschritt, Skillpunkte.
+- Im Startbild und in Gesprächen führt das Spiel die Kamera.
+
 ## Dateien
 
 - `sim.js`: Physik, Kampf, Gegner, Boss. Kennt Three.js nicht.
 - `rpg.js`: Level, Skills, Quests, alle Gespräche, Spielstand.
 - `rooms.js`: Räume, Gegner, Türen, Möbel und Wandschmuck als Koordinaten.
-- `decor.js`: Möbel, Böden, Wände, Himmel und Lichtstimmung.
+- `decor.js`: Möbel, Böden, Wände, Lampen, Stadt und Lichtstimmung.
+- `post.js`: Bild nach dem Zeichnen: Kontaktschatten, Bodenspiegelung, Überstrahlen, Farben.
 - `sim.test.mjs`: Tests dazu.
 - `models.js`: AGPMan, Gegner und Haken als 3D-Modelle.
 - `main.js`: Darstellung, Kamera, Eingabe, Menüs, Ton und Musik.
 - `vendor/`: Three.js, unverändert aus dem npm-Paket.
+- `fonts/`: Bricolage Grotesque, Lizenz OFL.
 
 ## Starten
 
