@@ -181,7 +181,9 @@ Ein Büro bei Abendlicht, Figuren wie aus lackiertem Vinyl. Keine schwarzen Umri
 - Oberflächen heißen in `models.js` `satin`, `matt`, `silk`, `gloss`, `metal`, `gold`, `lit` und `glow`. Kanten sind rund, `box()` in `decor.js` macht das.
 - Jeder Bereich hat eigenes Licht (`MOODS`), eigene Lampen (`LAMPS`) und eine eigene Wandverkleidung (`CLAD`).
 - Böden in Lobby, Archiv und Arena spiegeln. Auf Handys sind Spiegelung und Kontaktschatten aus.
-- Wird das Spiel langsamer als 50 Bilder je Sekunde, senkt `pace()` in `main.js` erst die Auflösung und schaltet dann die Spiegelung ab.
+- Wird das Spiel langsamer als 50 Bilder je Sekunde, senkt `pace()` in `main.js` erst die Auflösung und schaltet dann die Spiegelung ab. Läuft es wieder flüssig, geht es stufenweise zurück.
+- Treffer: Die Zeit hält 0,04 bis 0,14 Sekunden an, der Gegner blitzt auf und wird weggestoßen, eine Stoßwelle läuft los, die Kamera ruckt, Gamepad und Android-Handy vibrieren. Alles in `impact()` und `FX` in `main.js`. Wer im System weniger Bewegung einstellt, bekommt kein Wackeln.
+- Feststellungen holen 0,45 Sekunden sichtbar aus (`T.windUp`), mit rotem Ausrufezeichen und Ton, erst dann fliegt der Zettel. Incidents und Boss ducken sich vor dem Sprung.
 - Schrift: Bricolage Grotesque, auch auf Schildern und Postern. Gold ist für Wichtiges reserviert: Hauptknopf, Fortschritt, Skillpunkte.
 - Im Startbild und in Gesprächen führt das Spiel die Kamera.
 

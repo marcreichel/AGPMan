@@ -14,6 +14,7 @@ export const T = {
   cap: 100, capRegen: 2.5, shotCost: 10, shotCD: 0.18, shotLife: 0.9, shotSpeed: 18.4, shotGrav: 7.2,
   aimCone: Math.PI / 6, aimRange: 15, aimTurn: 6, fan: Math.PI / 15,      // Zielhilfe: Kegel je Seite, Reichweite, Kurven in rad/s
   magnet: 3, magnetRange: 1.8,                         // Zug zum Gegner unter AGPMan in m/s, Umkreis
+  windUp: 0.45,
   sight: 12, paperMax: 10.4, paperTime: 0.95, paperGrav: 22.4,   // Mängelzettel: Höchsttempo waagrecht, Flugzeit bis zum Ziel
   bossHp: 30, bossJump: 28.8, bossWait: 2.6, bossWaitHalf: 1.9, bossGlow: 0.6, bossCounter: 0.35, fireGrav: 36,
   coffee: 45, coffeeWait: 7,
@@ -95,7 +96,7 @@ function spawn(w) {
     const e = {
       kind, area, x, y, z, x0: x, y0: y, z0: z, r: k.r, h: k.h, hp, maxHp: hp, vx: 0, vy: 0, vz: 0,
       dir: w.rnd() * Math.PI * 2, t: w.rnd() * 6, sp: k.sp + (kind === 'vuln' ? w.rnd() * 0.5 : 0),
-      hopT: 0.6 + w.rnd(), throwT: 1.2 + w.rnd() * 1.5, pauseT: 0, jumpT: 2.2,
+      hopT: 0.6 + w.rnd(), throwT: 1.2 + w.rnd() * 1.5, windT: 0, pauseT: 0, kx: 0, kz: 0, jumpT: 2.2,
       hitT: 0, inv: 0, grace: 0, onGround: false, hitWall: false, alive: true, deadT: 0, stomped: false,
     };
     w.enemies.push(e);
@@ -230,8 +231,10 @@ function kill(w, e, stomped) {
   }
 }
 
-// Erst wenn alle Lebenspunkte weg sind, ist der Gegner erledigt
-function damage(w, e, n, stomped) {
+// Erst wenn alle Lebenspunkte weg sind, ist der Gegner erledigt. from: Haken oder AGPMan, kx/kz zeigt, wohin der Treffer schiebt.
+function damage(w, e, n, stomped, from) {
+  const l = Math.hypot(from.vx, from.vz) || 1;
+  e.kx = from.vx / l; e.kz = from.vz / l;
   if (stomped) w.P.combo++;
   e.hp -= n;
   if (e.hp <= 0) { kill(w, e, stomped); return; }
@@ -385,7 +388,7 @@ function updateShots(w, dt) {
       const e = w.enemies.find(o => o.alive && touch(s, o));
       if (e) {
         hit = true;
-        if (!s.struck?.includes(e)) { s.struck?.push(e); damage(w, e, 1, false); }
+        if (!s.struck?.includes(e)) { s.struck?.push(e); damage(w, e, 1, false, s); }
       }
     }
     if (!hit) {
@@ -435,13 +438,15 @@ const BRAINS = {
   },
   finding(w, e, dt, dist, toP) {
     e.pauseT = Math.max(0, e.pauseT - dt);
-    if (dist < T.sight && (e.throwT -= dt) <= 0) {
-      e.dir = toP;
+    if (e.windT > 0) {                                     // holt sichtbar aus, erst danach fliegt der Zettel
+      if (dist < Infinity) e.dir = toP;
+      if ((e.windT -= dt) <= 0 && dist < Infinity) { e.pauseT = 0.35; throwPaper(w, e, dist); }
+    } else if (dist < T.sight && (e.throwT -= dt) <= 0) {
       e.throwT = 2.3 + w.rnd() * 1.2;
-      e.pauseT = 0.5;
-      throwPaper(w, e, dist);
+      e.windT = T.windUp;
+      emit(w, 'warn', e);
     }
-    if (e.pauseT > 0) walk(w, e, 0, dt); else patrol(w, e, e.sp, dt);
+    if (e.pauseT > 0 || e.windT > 0) walk(w, e, 0, dt); else patrol(w, e, e.sp, dt);
   },
   checklist() {},
   boss(w, e, dt, dist, toP) {
@@ -488,7 +493,7 @@ function updateEnemies(w, dt) {
     if (x !== e.x || z !== e.z) { e.x = x; e.z = z; e.hitWall = true; }
     if (!e.alive || e.grace > 0 || !touch(P, e)) continue;
     if (falling && e.inv <= 0 && P.prevY >= e.y + e.h * (e.kind === 'boss' ? 0.6 : 0.4)) {
-      damage(w, e, (e.kind === 'boss' ? 2 : 1) * (w.skills.stomp ? 2 : 1), true);
+      damage(w, e, (e.kind === 'boss' ? 2 : 1) * (w.skills.stomp ? 2 : 1), true, P);
       e.grace = 0.15;   // überlebt er den Tritt, stecken die Füße noch kurz in ihm
       P.launched = e.kind === 'boss';
       P.vy = T.jump * (w.jumpHeld || P.launched ? T.bounceHeld : T.bounce);

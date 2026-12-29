@@ -127,6 +127,7 @@ const tests = {
       const w = world([['finding', 0, 0]]);
       w.enemies[0].sp = 0; w.enemies[0].throwT = 0;
       place(w, 0, dist);
+      run(w, input(), 0.4); assert.equal(w.eshots.length, 0, 'holt erst aus'); assert.ok(w.events.some(e => e.type === 'warn'), 'warnt vorher');
       run(w, input(), 1.4);
       assert.equal(w.P.lives, 2, 'aus ' + dist + ' m');
     }
@@ -134,12 +135,12 @@ const tests = {
     w.enemies[0].sp = 0; w.enemies[0].throwT = 0;
     place(w, 0, 8);
     const inp = input();
-    run(w, inp, 0.55); assert.equal(w.eshots.length, 1);
+    run(w, inp, 0.55); assert.equal(w.eshots.length, 1); w.enemies[0].pauseT = 0;
     w.enemies[0].throwT = 9;
     Object.assign(w.eshots[0], { x: 0, y: 1, z: 5, vx: 0, vy: 0, vz: 0, grav: 0 });
     w.P.face = Math.PI; inp.shootPressed = true;
     run(w, inp, 0.5); assert.equal(w.eshots.length, 0); assert.equal(w.xp, 10); assert.equal(w.P.lives, 3);
-    inp.shootPressed = true; run(w, inp, 0.7); assert.equal(w.enemies[0].hp, 1);
+    inp.shootPressed = true; run(w, inp, 0.7); assert.equal(w.enemies[0].hp, 1); near(w.enemies[0].kz, -1, 0.1, 'Treffer schiebt nach hinten');
     inp.shootPressed = true; run(w, inp, 0.7); assert.equal(w.xp, 260);
   },
   'Checkliste: dreimal draufspringen, ohne sich dabei zu verletzen'() {

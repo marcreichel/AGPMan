@@ -5,6 +5,7 @@ import { bake, C, canvasMat, emblem, FONT, group, makeSign, part, sphere } from 
 const cube = (w, h, d) => new THREE.BoxGeometry(w, h, d);
 // Quader mit runden Kanten: Die fangen das Licht, scharfe Kanten sehen nach Baukasten aus
 function box(w, h, d, r = 0.035) {
+  if (Math.min(w, h, d) <= 0.05) return cube(w, h, d);                      // zu dünn, die Rundung sieht niemand
   r = Math.min(r, w * 0.45, h * 0.45, d * 0.45);
   const g = new THREE.BoxGeometry(1, 1, 1, 3, 3, 3), p = g.attributes.position, n = g.attributes.normal, v = new THREE.Vector3();
   const side = x => Math.abs(x) > 0.4 ? Math.sign(x) : 0, at = (x, l) => Math.sign(x) * (l / 2 - r);
@@ -258,7 +259,7 @@ const FURNITURE = {
     part(g, new THREE.CylinderGeometry(0.27, 0.27, 0.03, 18), '#4a2f18', 0, 0.45);
     for (let i = 0; i < 17; i++) {
       const a = i * 2.4, lean = 0.15 + (i % 4) * 0.24, l = h * (0.95 - (i % 4) * 0.12);
-      const leaf = part(g, sphere(0.5, 0.19, 1, 0.07).translate(0, 0.5, 0).scale(1, l, 1), ['#1c7a45', '#2f9a56', '#176b45'][i % 3], 0, 0.42);
+      const leaf = part(g, new THREE.SphereGeometry(0.5, 8, 8).scale(0.19, 1, 0.07).translate(0, 0.5, 0).scale(1, l, 1), ['#1c7a45', '#2f9a56', '#176b45'][i % 3], 0, 0.42);
       leaf.rotation.set(lean, a, 0, 'YXZ');
     }
   },
@@ -283,7 +284,7 @@ const FURNITURE = {
     part(g, new THREE.CylinderGeometry(0.5, 0.5, 0.16, 32).scale(w * 0.98, 1, d * 0.98), '#e4e2f2', 0, top - 0.08, 0, 'lit');
     for (let i = 0; i < 12; i++) {
       const a = i / 12 * Math.PI * 2, r = 0.42 + hash(i + g.position.x) * 0.16;
-      part(g, sphere(r, 1.25, 1, 1.25), i % 3 ? '#dedcef' : '#c9c6e4', Math.sin(a) * (w / 2 - 0.45), top - r - 0.02, Math.cos(a) * (d / 2 - 0.45), 'lit');
+      part(g, new THREE.SphereGeometry(r, 18, 12).scale(1.25, 1, 1.25), i % 3 ? '#dedcef' : '#c9c6e4', Math.sin(a) * (w / 2 - 0.45), top - r - 0.02, Math.cos(a) * (d / 2 - 0.45), 'lit');
     }
     part(g, sphere(0.6, w * 0.6, 0.8, d * 0.6), '#bfbbe0', 0, top - 0.62, 0, 'lit');
   },

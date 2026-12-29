@@ -89,13 +89,14 @@ export function part(parent, geo, color, x = 0, y = 0, z = 0, finish) {
   parent.add(m);
   return m;
 }
-export const sphere = (r, sx = 1, sy = 1, sz = 1) => new THREE.SphereGeometry(r, 28, 18).scale(sx, sy, sz);
+// Kleine Kugeln brauchen wenig Ecken
+export const sphere = (r, sx = 1, sy = 1, sz = 1) => { const n = r < 0.06 ? 10 : r < 0.16 ? 16 : 28; return new THREE.SphereGeometry(r, n, Math.round(n * 0.65)).scale(sx, sy, sz); };
 export const group = (parent, x, y, z) => { const g = new THREE.Group(); g.position.set(x, y, z); parent.add(g); return g; };
 
 // Arm oder Bein: zwei Segmente mit Gelenk, hängt vom Ursprung nach unten
 function limb(parent, x, y, z, l1, l2, r1, r2, color) {
   const a = group(parent, x, y, z);
-  part(a, new THREE.CapsuleGeometry(r1, l1, 4, 12).translate(0, -l1 / 2, 0), color);
+  part(a, new THREE.CapsuleGeometry(r1, l1, 3, 14).translate(0, -l1 / 2, 0), color);
   const b = group(a, 0, -l1, 0);
   part(b, new THREE.CapsuleGeometry(r2, l2, 4, 12).translate(0, -l2 / 2, 0), color);
   const end = group(b, 0, -l2, 0);
@@ -158,15 +159,20 @@ const CUTS = {
   },
 };
 function hair(head, r, color, cut) {
-  const { line, body, groove, lock, lift, sweep = 0 } = CUTS[cut], g = new THREE.SphereGeometry(1, 128, 88).rotateY(Math.PI / 2), p = g.attributes.position, d = new THREE.Vector3();
+  const { line, body, groove, lock, lift, sweep = 0 } = CUTS[cut], g = new THREE.SphereGeometry(1, 96, 64).rotateY(Math.PI / 2), p = g.attributes.position, d = new THREE.Vector3(), shown = [];
   for (let i = 0; i < p.count; i++) {
     d.fromBufferAttribute(p, i);
     const az = Math.min(4.999, Math.abs(Math.atan2(d.x, d.z)) / Math.PI * 5), n = Math.floor(az), furrow = Math.abs(Math.sin(lock(d) * Math.PI)) ** 0.55;
     const edge = line[n] + (line[n + 1] - line[n]) * ramp(0, 1, az - n) - furrow * 0.05 + d.x * sweep * ramp(0, 0.6, d.z);
     const on = ramp(0, 0.14, d.y - edge), [x, y, z] = lift(d), k = 0.93 + on * (0.07 + body - groove * (1 - furrow));
+    shown.push(on > 0);
     p.setXYZ(i, (d.x * k + x * on) * r, (d.y * k + y * on * (0.86 + furrow * 0.14)) * r, (d.z * k + z * on) * r);
   }
   g.computeVertexNormals();
+  // Was im Kopf steckt, muss niemand zeichnen
+  const ix = g.index.array, keep = [];
+  for (let i = 0; i < ix.length; i += 3) if (shown[ix[i]] || shown[ix[i + 1]] || shown[ix[i + 2]]) keep.push(ix[i], ix[i + 1], ix[i + 2]);
+  g.setIndex(keep);
   return part(head, g, color, 0, 0, 0, 'silk');
 }
 
@@ -428,7 +434,7 @@ function makeFire(size) {
     root.rotation.y = turn(root.rotation.y, Math.atan2(P.x - e.x, P.z - e.z), 0.12);
     for (const f of flames) f(e.t);
     // duckt sich vor dem Sprung und streckt sich im Flug
-    const crouch = e.kind === 'boss' && e.onGround ? Math.max(0, 1 - e.jumpT / 0.4) * 0.35 : 0;
+    const crouch = !e.onGround ? 0 : e.kind === 'boss' ? Math.max(0, 1 - e.jumpT / 0.5) * 0.42 : Math.max(0, 1 - e.hopT / 0.3) * 0.35;
     const sy = 1 - crouch + (e.onGround ? 0 : Math.min(0.2, Math.abs(e.vy) * 0.008));
     body.scale.set(1 + (1 - sy) * 0.6, sy, 1 + (1 - sy) * 0.6);
   };
@@ -486,10 +492,12 @@ function makeFinding() {
 
   root.userData.update = e => {
     root.rotation.y = turn(root.rotation.y, e.dir, 0.15);
-    const l = e.pauseT > 0 ? 0 : Math.sin(e.t * 8) * 0.5;
+    const still = e.pauseT > 0 || e.windT > 0, l = still ? 0 : Math.sin(e.t * 8) * 0.5;
     legs[0].pose(l, l); legs[1].pose(-l, -l);
-    const wind = e.pauseT > 0 ? 1 - e.pauseT / 0.5 : 0;       // Wurf: Arm schnellt von oben nach unten
-    if (e.pauseT > 0) arms[0].pose(2.6 - wind * 2, 2.8 - wind * 2); else arms[0].pose(-l * 0.8, -l * 0.8 + 0.3);
+    // Wurf: Er lehnt sich zurück und hebt den Arm, dann schnellt alles nach vorn
+    const up = e.windT > 0 ? ramp(0, 0.6, 1 - e.windT / 0.45) : 0, out = e.pauseT > 0 ? ramp(0, 0.3, 1 - e.pauseT / 0.35) : 0;
+    root.rotation.x = -up * 0.22 + (e.pauseT > 0 ? 0.28 * (1 - out) : 0);
+    if (still) arms[0].pose(e.windT > 0 ? up * 3 : 1.2 - out, e.windT > 0 ? up * 3.5 : 1.3 - out); else arms[0].pose(-l * 0.8, -l * 0.8 + 0.3);
     arms[1].pose(0.55, 1.5);
     hat.visible = e.hp === e.maxHp;                            // der erste Treffer kostet den Hut
   };

@@ -1,6 +1,6 @@
 // Darstellung, Eingabe und Ton. Die Regeln stehen in sim.js.
 import * as THREE from './vendor/three.module.js';
-import { C, FONT, makeCheck, makeEnemy, makeEnemyShot, makeHero, makeItem, makeNpc, mat, turn } from './models.js';
+import { C, canvasMat, FONT, makeCheck, makeEnemy, makeEnemyShot, makeHero, makeItem, makeNpc, mat, turn } from './models.js';
 import { furnish, makeDust, makeSky, MOODS } from './decor.js';
 import { createPost, makeEnvironment } from './post.js';
 import { freshProgress, LEVELS, levelOf, newsFrom, pointsOf, readSave, saveOf, SKILLS, tracker } from './rpg.js';
@@ -30,9 +30,11 @@ window.agp = { world, T, start, look: (y, p = 0.32) => { yaw = y; pitch = p; } }
 // ---------------------------------------------------------------------------
 // Handy oder Tablet? Ändert sich, sobald jemand den Bildschirm berührt.
 let touch = matchMedia('(pointer: coarse)').matches;
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;   // dann ohne Wackeln und Schwenks
 document.body.classList.toggle('touch', touch);
 
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });   // geglättet wird in post.js
+const MAX_PIXELS = 2.6e6;   // Kanten sind ohnehin geglättet, mehr kostet nur Bilder je Sekunde
 let sharp = Math.min(touch ? 1.4 : 1.75, devicePixelRatio);                 // sinkt, wenn das Gerät nicht mitkommt, siehe pace()
 renderer.shadowMap.enabled = true;
 renderer.info.autoReset = false;
@@ -62,8 +64,7 @@ sun.shadow.normalBias = 0.05;
 sun.shadow.radius = 3;
 scene.add(sun, sun.target);
 function resize() {
-  // höchstens 2,6 Millionen Bildpunkte: Kanten sind ohnehin geglättet, mehr kostet nur Bilder je Sekunde
-  renderer.setPixelRatio(Math.min(sharp, Math.sqrt(2.6e6 / (innerWidth * innerHeight))));
+  renderer.setPixelRatio(Math.min(sharp, Math.sqrt(MAX_PIXELS / (innerWidth * innerHeight))));
   renderer.setSize(innerWidth, innerHeight);
   post.resize();
   dust.material.uniforms.size.value = innerHeight * renderer.getPixelRatio();
@@ -162,6 +163,7 @@ const sfx = {
   over: () => [392, 330, 262, 196].forEach((f, i) => tone(f, f * 0.97, 0.3, 'triangle', 0.08, i * 0.22)),
   tick: () => { tone(1500, 2600, 0.12, 'sine', 0.06); tone(2200, 3200, 0.1, 'sine', 0.03, 0.06); },
   hit: () => tone(420, 160, 0.1, 'square', 0.05),
+  warn: () => { tone(880, 1320, 0.07, 'triangle', 0.06); tone(1320, 1320, 0.09, 'triangle', 0.05, 0.08); },
   throw: () => tone(500, 300, 0.1, 'triangle', 0.035),
   boom: () => { tone(140, 40, 0.45, 'sawtooth', 0.09); tone(90, 30, 0.5, 'triangle', 0.1, 0.03); },
   alarm: () => [880, 660, 880, 660].forEach((f, i) => tone(f, f, 0.14, 'square', 0.04, i * 0.16)),
@@ -250,7 +252,41 @@ function music() {
 // ---------------------------------------------------------------------------
 // Effekte
 // ---------------------------------------------------------------------------
-let shake = 0;
+let shake = 0, punch = 0, frozen = 0, slowmo = 0, padUsed = false;
+// Ein Treffer hält die Zeit einen Augenblick an, ruckt die Kamera und lässt Gamepad oder Handy zittern
+function impact(stop, kick, buzz) {
+  frozen = Math.max(frozen, stop);
+  if (!calm) { shake = Math.max(shake, kick); punch = Math.max(punch, kick * 5); }
+  if (padUsed) [...navigator.getGamepads()].find(p => p?.connected)?.vibrationActuator?.playEffect?.('dual-rumble', { duration: buzz, strongMagnitude: Math.min(1, kick * 4), weakMagnitude: 0.5 })?.catch?.(() => {});
+  else if (touch) navigator.vibrate?.(buzz);
+}
+// Stoßwelle: ein Ring, der aufgeht und verblasst, liegend oder zur Kamera gedreht
+const waves = [], waveGeo = new THREE.PlaneGeometry(2, 2);
+let waveMap = null;
+function wave(at, size, color, lying) {
+  waveMap ??= canvasMat(256, 256, c => {   // außen scharf, nach innen auslaufend
+    const g = c.createRadialGradient(128, 128, 0, 128, 128, 128);
+    for (const [at, v] of [[0, 0.12], [0.55, 0.04], [0.8, 0.22], [0.93, 1], [0.97, 1], [1, 0]]) g.addColorStop(at, `rgb(${v * 255}, ${v * 255}, ${v * 255})`);
+    c.fillStyle = g; c.fillRect(0, 0, 256, 256);
+  }, 1).map;
+  const m = new THREE.Mesh(waveGeo, new THREE.MeshBasicMaterial({ map: waveMap, color: new THREE.Color(color).multiplyScalar(1.3), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+  m.position.set(at.x, at.y, at.z);
+  if (lying) m.rotation.x = -Math.PI / 2;
+  scene.add(m);
+  waves.push({ m, size, lying, life: 1 });
+}
+// Zeichen über dem Kopf, bevor jemand angreift
+const warnings = [];
+function warn(e) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.75), warnMat ??= canvasMat(128, 192, c => {
+    c.font = '800 190px ' + FONT; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineJoin = 'round';
+    c.lineWidth = 26; c.strokeStyle = '#2a0a14'; c.strokeText('!', 64, 100); c.fillStyle = '#ff5a4a'; c.fillText('!', 64, 100);
+  }, 1.6));
+  warnMat.transparent = true;
+  scene.add(m);
+  warnings.push({ m, e: world.enemies.find(o => o.alive && Math.hypot(o.x - e.x, o.z - e.z) < 0.01), life: T.windUp });
+}
+let warnMat = null;
 const ENEMY_COLORS = { bug: '#ef4444', vuln: '#f97316', incident: '#facc15', finding: '#94a3b8', checklist: C.green };
 const bits = [], pops = [];
 const bitGeo = new THREE.IcosahedronGeometry(0.09, 0);
@@ -283,17 +319,21 @@ function banner(text) {
 const FX = {
   point: e => burst(e, 6, C.gold, 3), backup: e => burst(e, 12, C.indigoL, 4),
   jump: e => burst(e, 5, C.indigoL, 2), land: e => burst(e, 6, C.indigoLL, 2.5), puff: e => burst(e, 5, C.green, 3.5),
-  hurt: e => { post.hurt = 1; burst(e, 12, '#f87171', 6); },
-  stomp: e => { burst(e, 10, '#ffffff', 7); burst(e, 8, ENEMY_COLORS[e.kind] || '#ffffff', 5); },
-  hit: e => burst(e, 7, '#ffffff', 5), tick: e => burst(e, 8, C.green, 5),
+  hurt: e => { post.hurt = 1; impact(0.09, 0.25, 160); burst(e, 12, '#f87171', 6); },
+  stomp: e => { impact(0.07, 0.12, 60); wave(e, 2.1, '#fff3d6', true); burst(e, 10, '#ffffff', 7); burst(e, 8, ENEMY_COLORS[e.kind] || '#ffffff', 5); },
+  zap: e => {
+    if (e.kind !== 'paper') { impact(0.045, 0.06, 40); wave(e, 1.4, '#c9ffd9'); burst(e, 8, ENEMY_COLORS[e.kind] || '#ffffff', 6); }
+    burst(e, 8, '#ffffff', 5);
+  },
+  hit: e => { impact(0.05, 0.07, 40); wave(e, 1.2, '#ffffff'); burst(e, 9, '#ffffff', 6); },
+  tick: e => { impact(0.035, 0.03, 25); wave(e, 1, '#8ff0b0'); burst(e, 8, C.green, 5); }, warn,
   fizzle: e => burst(e, 5, e.kind === 'fire' ? '#f97316' : '#ffffff', 3), coffee: e => burst(e, 10, '#d97706', 4),
-  boom: e => { shake = 0.3; burst(e, 16, '#f97316', 9); },
-  bossDown: e => { shake = 0.6; for (const c of [C.gold, '#ffffff', '#f97316']) burst(e, 18, c, 11); },
+  boom: e => { impact(0, 0.3, 120); wave({ ...e, y: e.y + 0.1 }, 5.5, '#ff8a3c', true); burst(e, 16, '#f97316', 9); },
+  bossDown: e => { impact(0.14, 0.6, 400); slowmo = 0.9; wave(e, 6, '#ffd77d'); wave({ ...e, y: 0.1 }, 9, '#ff8a3c', true); for (const c of [C.gold, '#ffffff', '#f97316']) burst(e, 18, c, 11); },
   clear: e => { burst(e, 30, C.gold, 8); finish(); },
   levelup: e => burst(e, 24, C.gold, 7), reward: e => burst(e, 14, C.green, 6),
   door: openDoors, area: e => banner(e.text), alarm: () => $('area').classList.remove('show'),
 };
-FX.zap = FX.stomp;
 function updateFx(dt) {
   for (const b of bits) {
     b.life -= dt; b.vy -= 18 * dt;
@@ -308,7 +348,24 @@ function updateFx(dt) {
     p.el.style.opacity = v.z > 1 ? 0 : clamp(p.life * 3, 0, 1);
     if (p.life <= 0) p.el.remove();
   }
-  for (const list of [bits, pops]) for (let i = list.length; i--;) if (list[i].life <= 0) list.splice(i, 1);
+  for (const v of waves) {
+    v.life -= dt * 3.6;
+    const k = 1 - clamp(v.life, 0, 1);
+    v.m.scale.setScalar(v.size * (0.25 + 0.75 * (1 - (1 - k) ** 3)));
+    v.m.material.opacity = (1 - k) ** 1.5;
+    if (!v.lying) v.m.quaternion.copy(camera.quaternion);
+    if (v.life <= 0) { scene.remove(v.m); v.m.material.dispose(); }
+  }
+  for (const v of warnings) {
+    v.life -= dt;
+    if (!v.e?.alive) v.life = 0;
+    const k = 1 - clamp(v.life / T.windUp, 0, 1);
+    if (v.e) v.m.position.set(v.e.x, v.e.y + v.e.h + 0.65, v.e.z);
+    v.m.quaternion.copy(camera.quaternion);
+    v.m.scale.setScalar(Math.min(1, k * 7) * (1 + Math.max(0, 0.5 - k * 2)));
+    if (v.life <= 0) { scene.remove(v.m); v.m.geometry.dispose(); }
+  }
+  for (const list of [bits, pops, waves, warnings]) for (let i = list.length; i--;) if (list[i].life <= 0) list.splice(i, 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -499,6 +556,7 @@ function releaseTouch() {
   for (const b of document.querySelectorAll('#touch .down')) b.classList.remove('down');
 }
 addEventListener('pointerdown', e => {
+  padUsed = false;
   if (e.pointerType !== 'touch') return;
   lastTouch = performance.now();
   if (!touch) { touch = true; document.body.classList.add('touch'); hud = ''; }
@@ -554,6 +612,7 @@ function readInput(dt) {
   const pad = [...navigator.getGamepads()].find(p => p?.connected && p.mapping === 'standard');
   if (pad) {
     const dead = v => Math.abs(v) < 0.15 ? 0 : v;
+    if (pad.buttons.some(b => b.pressed)) padUsed = true;
     const pressed = b => { const now = pad.buttons[b].pressed, hit = now && !padWas[b]; padWas[b] = now; return hit; };
     const [a, back, x, y, select, menu, up, down] = [0, 1, 2, 3, 8, 9, 12, 13].map(pressed);
     if (menu) { togglePause(); return; }
@@ -600,7 +659,7 @@ function dropUnseen() {
 
 const tint = new THREE.Color(), eye = new THREE.Vector3(), focus = new THREE.Vector3(world.P.x, 1.5, world.P.z);
 const shot = { x: 0, y: 0, z: 0, yaw: Math.PI, pitch: 0, dist: 4, shift: 0, drop: 0 }, look0 = new THREE.Vector3();
-const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const flash = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.7, 1.6, 1.5) });   // Treffer: der Gegner blitzt kurz hell auf
 let camDist = 3.7, hud = '', cine = 1;
 // dt steht in Pausen still, real läuft weiter
 function draw(dt, mix, real) {
@@ -608,7 +667,7 @@ function draw(dt, mix, real) {
   const at = { x: prev.x + (P.x - prev.x) * mix, y: prev.y + (P.y - prev.y) * mix, z: prev.z + (P.z - prev.z) * mix };
   hero.position.set(at.x, at.y, at.z);
   const facing = mode === 'talk' && npcNear(world);
-  hero.rotation.y = turn(hero.rotation.y, facing ? Math.atan2(facing.x - at.x, facing.z - at.z) : P.face, 1 - Math.exp(-(facing ? real * 0.5 : dt || 1) * 18));
+  hero.rotation.y = turn(hero.rotation.y, facing ? Math.atan2(facing.x - at.x, facing.z - at.z) : P.face, 1 - Math.exp(-(facing ? real * 0.5 : playing ? dt : 1) * 18));
   hero.userData.update(mode === 'talk' ? { ...P, vx: 0, vz: 0 } : P, playing ? t : now, real);   // im Gespräch bleibt er stehen, auch wenn er angerannt kam
 
   const gy = groundBelow(world, at.x, at.y, at.z), show = gy !== null && at.y - gy > 0.15;
@@ -619,13 +678,26 @@ function draw(dt, mix, real) {
     const v = syncView(e, () => makeEnemy(e.kind));
     if (e.alive) {
       v.userData.update(e, P);
-      if (e.hitT > 0) v.position.x += Math.sin(t * 90) * 0.06;
+      if (e.hitT > 0) {   // zuckt vom Treffer weg und federt zurück, seine wirkliche Position bleibt
+        const k = e.hitT / 0.25, push = Math.sin(k ** 2 * Math.PI) * (e.kind === 'boss' ? 0.3 : 0.45);
+        v.position.x += e.kx * push; v.position.z += e.kz * push;
+      }
       if (e.kind === 'boss') v.visible = !(e.inv > 0 && Math.sin(t * 50) > 0.4);
     } else {
       const k = clamp(e.deadT / e.deadMax, 0, 1);
       v.visible = true;
       if (e.stomped) v.scale.set(1 + (1 - k) * 0.6, 0.12 + k * 0.4, 1 + (1 - k) * 0.6);
-      else v.scale.setScalar(k * (1.6 - k * 0.6) + 0.01);
+      else {   // vom Haken getroffen: fliegt im Bogen davon
+        const u = 1 - k, far = e.kind === 'boss' ? 0 : 2.6;
+        v.position.x += e.kx * u * far; v.position.z += e.kz * u * far; v.position.y += Math.sin(u * Math.PI * 0.8) * far * 0.45;
+        v.rotation.x = -u * (far ? 5 : 0);
+        v.scale.setScalar(k * (1.6 - k * 0.6) + 0.01);
+      }
+    }
+    const lit = e.alive ? e.hitT > 0.17 : e.deadMax - e.deadT < 0.07;
+    if (lit !== !!v.userData.lit) {
+      v.userData.lit = lit;
+      v.traverse(m => { if (m.isMesh) { m.userData.own ??= m.material; m.material = lit ? flash : m.userData.own; } });
     }
   }
   const boss = world.boss, by = boss?.alive && !boss.onGround ? groundBelow(world, boss.x, boss.y, boss.z) : null;
@@ -674,7 +746,8 @@ function draw(dt, mix, real) {
   const back = { x: Math.sin(cy) * Math.cos(cp), y: Math.sin(cp), z: Math.cos(cy) * Math.cos(cp) }, reach = mix2(7.3, shot.dist);
   const free = Math.max(1, raycast(obstacles, look0, back, reach) - 0.3);
   camDist = free < camDist ? free : camDist + (free - camDist) * (1 - Math.exp(-real * 7));
-  camera.position.copy(eye.copy(look0).addScaledVector(back, camDist));
+  punch *= Math.exp(-real * 14);
+  camera.position.copy(eye.copy(look0).addScaledVector(back, camDist * (1 - Math.min(0.5, punch) * 0.12)));   // ruckt beim Treffer kurz heran
   camera.lookAt(look0);
   if (cine > 0.002) camera.setViewOffset(innerWidth, innerHeight, -shot.shift * cine * innerWidth, shot.drop * cine * innerHeight, innerWidth, innerHeight);
   else if (camera.view?.enabled) camera.clearViewOffset();
@@ -757,17 +830,29 @@ function draw(dt, mix, real) {
   post.render(scene, camera);
 }
 
-// Schafft das Gerät keine 50 Bilder je Sekunde, wird das Bild stufenweise gröber, zuletzt ohne Spiegelung
-let slow = 0, frames = 0;
+// Schafft das Gerät keine 50 Bilder je Sekunde, geht es eine Stufe hinunter: erst gröber, dann ohne Spiegelung, dann noch gröber.
+// Läuft es wieder flüssig, probiert pace() die nächste Stufe hinauf. Geht das schief, wartet es bis zum nächsten Versuch doppelt so lang.
+const fullSharp = Math.min(sharp, Math.sqrt(MAX_PIXELS / (innerWidth * innerHeight)));
+const STAGES = [[fullSharp, true], [Math.max(1, fullSharp - 0.25), true], [Math.min(1, fullSharp), true], [Math.min(1, fullSharp), false], [0.8, false]]
+  .map(([s, fine]) => [s, fine && !touch]).filter(([s, fine], i, all) => !i || s !== all[i - 1][0] || fine !== all[i - 1][1]);
+let stage = 0, times = [], good = 0, patience = 6, tried = false;
+function setStage(n) {
+  stage = n; good = 0; times = [];
+  [sharp, post.fine] = STAGES[n];
+  resize();
+}
 function pace(ms) {
   if (!playing || document.hidden || ms > 250) return;
-  slow += ms; frames++;
-  if (frames < 90) return;
-  const avg = slow / frames;
-  slow = frames = 0;
-  if (avg < 20 || (sharp <= 0.8 && !post.fine)) return;
-  if (sharp > 1) sharp = Math.max(1, Math.min(sharp, renderer.getPixelRatio()) - 0.25); else if (post.fine) post.fine = false; else sharp = 0.8;
-  resize();
+  if (times.push(ms) < 90) return;
+  const usual = times.sort((a, b) => a - b)[45];            // das mittlere Bild, einzelne Hänger zählen nicht
+  times = [];
+  if (usual >= 20) {
+    if (tried) patience *= 2;
+    tried = false;
+    if (stage < STAGES.length - 1) setStage(stage + 1);
+  } else if (usual > 17.5) good = 0;
+  else if (tried) { tried = false; patience = 6; }          // die höhere Stufe hält
+  else if (stage && ++good >= patience) { tried = true; setStage(stage - 1); }
 }
 
 let last = performance.now(), acc = 0, prev = { ...world.P };
@@ -777,7 +862,10 @@ function frame(now) {
   pace(now - last);
   last = now;
   readInput(dt);
-  if (playing) for (acc += dt; acc >= STEP; acc -= STEP) {
+  frozen = Math.max(0, frozen - dt);
+  slowmo = Math.max(0, slowmo - dt);
+  const flow = !playing || frozen ? 0 : slowmo ? dt * 0.3 : dt;       // Zeit, die im Spiel vergeht
+  if (playing) for (acc += flow; acc >= STEP; acc -= STEP) {
     const P = world.P, before = { x: P.x, y: P.y, z: P.z };
     step(world, inp);
     // nach einem Neustart oder Sturz in die Grube nicht quer durch den Raum gleiten
@@ -790,7 +878,7 @@ function frame(now) {
   }
   autosave();
   music();
-  draw(playing ? dt : 0, playing ? acc / STEP : 1, dt);
+  draw(flow, playing ? acc / STEP : 1, dt);
 }
 requestAnimationFrame(frame);
 $('go').disabled = false;
