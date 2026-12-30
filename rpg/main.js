@@ -53,7 +53,7 @@ scene.environment = makeEnvironment(renderer);
 const sky = makeSky();
 const dust = makeDust();
 scene.add(sky, dust);
-const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 420);
+const camera = agp.camera = new THREE.PerspectiveCamera(60, 1, 0.1, 420);
 const hemi = new THREE.HemisphereLight('#e0e7ff', '#4b4a6b', 1.9);
 const fireLight = new THREE.PointLight('#ff8a3c', 0, 16, 1.4);   // Feuerschein des Bosses
 scene.add(hemi, fireLight);
@@ -97,23 +97,31 @@ function gridTexture() {
 }
 const grid = gridTexture();
 const COLORS = { ground: '#9a9cb0', wall: '#6f7190', block: '#b9a58a', plat: '#8b87e8' };
-let roomView = null, walls = [], obstacles = [], lamps = {}, litArea = null;
+let roomView = null, doors = [], obstacles = [], lamps = {}, litArea = null;
 const closing = [];   // Türen, die gerade nach unten wegfahren
 function openDoors() {
-  for (const w of walls.filter(([s]) => s.kind === 'door' && !world.room.solids.includes(s))) { walls.splice(walls.indexOf(w), 1); closing.push(w[1]); w[1].visible = true; }
+  for (const d of doors.filter(([s]) => !world.room.solids.includes(s))) { doors.splice(doors.indexOf(d), 1); closing.push(d[1]); }
+  blockCamera();
 }
+// Alles, was die Kamera aufhält, mit etwas Abstand ringsum. AGPMan selbst ist breiter als der Abstand, steht also nie darin
+function blockCamera() {
+  obstacles = world.room.solids.filter(s => s.kind !== 'npc').map(s => ({ x0: s.x0 - 0.36, x1: s.x1 + 0.36, y0: s.y0 - 0.2, y1: s.y1 + 0.2, z0: s.z0 - 0.36, z1: s.z1 + 0.36 }));
+}
+const camRoom = (from, dir, max) => raycast(obstacles.filter(s => !(from.x > s.x0 && from.x < s.x1 && from.y > s.y0 && from.y < s.y1 && from.z > s.z0 && from.z < s.z1)), from, dir, max);
 function buildRoom() {
   if (roomView) { scene.remove(roomView); roomView.traverse(m => { m.geometry?.dispose(); if (m.isInstancedMesh) m.dispose(); }); }
   closing.length = 0;
-  obstacles = world.room.solids.filter(s => s.kind !== 'wall' && s.kind !== 'npc' && s.kind !== 'door');
+  blockCamera();
   if (world.room.name === 'office') {
+    let walls;
     ({ view: roomView, walls, lamps } = furnish(world.room));
+    doors = walls.filter(([s]) => s.kind === 'door');
     scene.add(roomView);
     return;
   }
   // Testraum und Boss-Arena ohne Möbel, nur mit Raster
   scene.add(roomView = new THREE.Group());
-  walls = []; lamps = {};
+  doors = []; lamps = {};
   for (const s of world.room.solids) {
     const w = s.x1 - s.x0, h = s.y1 - s.y0, d = s.z1 - s.z0;
     const geo = new THREE.BoxGeometry(w, h, d), uv = geo.attributes.uv;
@@ -125,7 +133,6 @@ function buildRoom() {
     m.receiveShadow = true;
     m.castShadow = s.kind === 'block' || s.kind === 'plat';
     roomView.add(m);
-    if (s.kind === 'wall') walls.push([s, m]);
   }
 }
 buildRoom();
@@ -881,7 +888,9 @@ function draw(dt, mix, real) {
   const other = mode === 'talk' ? npcNear(world) : null, title = !started && (mode === 'menu' || mode === 'options');
   if (other) {
     const mx = (at.x + other.x) / 2, mz = (at.z + other.z) / 2, side = Math.atan2(other.x - at.x, other.z - at.z) + Math.PI / 2;
-    const turned = Math.cos(yaw - side) < 0 ? side + Math.PI : side;       // von der Seite, auf der die Kamera schon steht
+    const roomAt = a => camRoom({ x: mx, y: 1.32, z: mz }, { x: Math.sin(a), y: 0.06, z: Math.cos(a) }, 3.5);
+    let turned = Math.cos(yaw - side) < 0 ? side + Math.PI : side;         // von der Seite, auf der die Kamera schon steht,
+    if (roomAt(turned) < Math.min(3.4, roomAt(turned + Math.PI))) turned += Math.PI;   // außer dort steht etwas im Weg
     Object.assign(shot, { x: mx, y: 1.32, z: mz, yaw: turned + Math.sin(yaw - turned) * 0.35, pitch: 0.06, dist: 3.5, shift: 0, drop: 0.1 });
   } else if (title) Object.assign(shot, { x: at.x, y: 1.2, z: at.z, yaw: Math.PI + 0.5 + Math.sin(now * 0.25) * (calm ? 0 : 0.16), pitch: 0.03, dist: 3.7, shift: camera.aspect > 1 ? 0.2 : 0, drop: camera.aspect > 1 ? 0 : 0.2 });
   cine += ((other || title ? 1 : 0) - cine) * (1 - Math.exp(-real * 4));
@@ -889,29 +898,16 @@ function draw(dt, mix, real) {
   const cy = turn(yaw, shot.yaw, cine), cp = mix2(pitch, shot.pitch);
   look0.set(mix2(focus.x, shot.x), mix2(focus.y, shot.y), mix2(focus.z, shot.z));
   const back = { x: Math.sin(cy) * Math.cos(cp), y: Math.sin(cp), z: Math.cos(cy) * Math.cos(cp) }, reach = mix2(7.3, shot.dist);
-  const free = Math.max(1, raycast(obstacles, look0, back, reach) - 0.3);
+  const free = camRoom(look0, back, reach);
   camDist = free < camDist ? free : camDist + (free - camDist) * (1 - Math.exp(-real * 7));
   punch *= Math.exp(-real * 14);
   camera.position.copy(eye.copy(look0).addScaledVector(back, camDist * (1 - Math.min(0.5, punch) * 0.12)));   // ruckt beim Treffer kurz heran
-  camera.lookAt(look0);
+  camera.lookAt(look0.x - back.x, look0.y - back.y, look0.z - back.z);   // Punkt dahinter, sonst kippt der Blick, wenn sie ganz nah ist
+  hero.visible = camDist > 1;                                      // mit dem Rücken zur Wand schaut man an ihm vorbei
   if (cine > 0.002) camera.setViewOffset(innerWidth, innerHeight, -shot.shift * cine * innerWidth, shot.drop * cine * innerHeight, innerWidth, innerHeight);
   else if (camera.view?.enabled) camera.clearViewOffset();
   shake = Math.max(0, shake - dt);
   if (shake) camera.position.add(eye.set(Math.sin(t * 71), Math.sin(t * 83), Math.sin(t * 97)).multiplyScalar(shake * 0.5));
-  // Zimmerwände halten die Kamera nicht auf, sondern verschwinden, solange sie die Sicht verdecken
-  // Türstürze stören schon, wenn die Kamera nur in ihrer Nähe ist.
-  const cam = camera.position;
-  // Sicht auf beide Schultern und die Mitte prüfen, sonst schneidet eine Wandkante AGPMan halb ab
-  const sight = [-0.38, 0, 0.38].map(o => {
-    const from = { x: look0.x + Math.cos(cy) * o, y: look0.y, z: look0.z - Math.sin(cy) * o };
-    const d = { x: cam.x - from.x, y: cam.y - from.y, z: cam.z - from.z }, l = Math.hypot(d.x, d.y, d.z) || 1;
-    return [from, { x: d.x / l, y: d.y / l, z: d.z / l }, l + 0.5];
-  });
-  for (const [s, m] of walls) {
-    const beam = s.y0 > 0 && Math.max(s.x0 - cam.x, cam.x - s.x1, s.z0 - cam.z, cam.z - s.z1) < 3;
-    m.visible = !beam && sight.every(([from, dir, l]) => raycast([s], from, dir, l) === l);
-  }
-
   // Licht des Bereichs, weich übergeblendet
   const mood = MOODS[world.area === 'server' && serverDown(world) ? 'serverOff' : world.area] || MOODS.lobby, k = 1 - Math.exp(-real * 2.5);
   hemi.color.lerp(tint.set(mood[0]), k); hemi.groundColor.lerp(tint.set(mood[1]), k); hemi.intensity += (mood[2] - hemi.intensity) * k;

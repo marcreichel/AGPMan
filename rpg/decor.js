@@ -478,6 +478,7 @@ const CLAD = {
   },
 };
 const COVE = { lobby: '#ffcf96', office: '#cfd8ff', archive: '#ff9c40', arena: '#ff4d5e', server: '#bfeaff', source: '#a855f7' };
+const INSET = 0.07;                                                         // Fuge in Raumecken, damit sich Verkleidungen nicht durchdringen
 function dressWall(s, areaAt, windows) {
   const g = new THREE.Group(), w = s.x1 - s.x0, h = s.y1 - s.y0, d = s.z1 - s.z0, long = w > d, len = long ? w : d, th = long ? d : w;
   const cx = s.x0 + w / 2, cz = s.z0 + d / 2, own = group(g, cx, 0, cz);
@@ -493,14 +494,30 @@ function dressWall(s, areaAt, windows) {
   for (const [a, b, y0, y1] of pieces) part(own, cube(b - a, y1 - y0, th), '#3a3563', (a + b) / 2, (y0 + y1) / 2, 0, 'matt');
   part(own, cube(len, 0.12, th + 0.12), '#1d1a38', 0, s.y1 + 0.06);
   for (const side of [1, -1]) {                                            // +z und -z der gedrehten Wand
-    const n = new THREE.Vector3(0, 0, side).applyEuler(own.rotation), area = areaAt(cx + n.x * (th / 2 + 0.3), cz + n.z * (th / 2 + 0.3));
-    if (!PAINT[area]) continue;
-    const face = group(own, 0, 0, side * th / 2);
-    face.rotation.y = side < 0 ? Math.PI : 0;
-    for (const [a, b, y0, y1] of pieces) part(face, new THREE.PlaneGeometry(b - a, y1 - y0), PAINT[area], side * (a + b) / 2, (y0 + y1) / 2, 0.004, 'matt');
-    if (s.y0 < 0) CLAD[area](face, len);
-    part(face, cube(len, 0.16, 0.14), '#e9e4ff', 0, 6.62, 0.07);           // Deckenleiste mit Lichtvoute
-    part(face, cube(len, 0.04, 0.05), COVE[area], 0, 6.73, 0.09, 'glow');
+    const off = side * (th / 2 + 0.3), at = m => long ? areaAt(cx + m, cz + off) : areaAt(cx - off, cz + m);
+    // Eine Wand kann an mehreren Räumen vorbeilaufen: Meter für Meter schauen, was davor liegt
+    const runs = [];
+    for (let a = -len / 2; a < len / 2 - 1e-6; a++) {
+      const b = Math.min(len / 2, a + 1), area = at((a + b) / 2);
+      if (runs.length && runs.at(-1).area === area) runs.at(-1).b = b; else runs.push({ a, b, area });
+    }
+    for (const { a, b, area } of runs) {
+      if (area === 'wall') continue;
+      const l = b - a, mid = (a + b) / 2, face = group(own, mid, 0, side * th / 2);
+      face.rotation.y = side < 0 ? Math.PI : 0;
+      if (!PAINT[area]) {                                                    // draußen: Fassade mit schmalen Simsen
+        for (const y of [-0.6, 2.2, 6.7]) if (y > s.y0) part(face, cube(l, 0.12, 0.08), '#565090', 0, y, 0.04, 'matt');
+        continue;
+      }
+      for (const [p, q, y0, y1] of pieces) {
+        const u = Math.max(p, a), v = Math.min(q, b);
+        if (v > u) part(face, new THREE.PlaneGeometry(v - u, y1 - y0), PAINT[area], side * ((u + v) / 2 - mid), (y0 + y1) / 2, 0.004, 'matt');
+      }
+      const i0 = at(a - 0.3) === 'wall' ? INSET : 0, i1 = at(b + 0.3) === 'wall' ? INSET : 0;
+      if (s.y0 < 0) CLAD[area](group(face, side * (i0 - i1) / 2, 0, 0), l - i0 - i1);
+      part(face, cube(l, 0.16, 0.14), '#e9e4ff', 0, 6.62, 0.07);           // Deckenleiste mit Lichtvoute
+      part(face, cube(l, 0.04, 0.05), COVE[area], 0, 6.73, 0.09, 'glow');
+    }
   }
   // Stirnseiten in den Durchgängen
   for (const k of [-1, 1]) part(own, cube(0.02, h, th), '#4a437c', k * (len / 2 + 0.005), s.y0 + h / 2, 0, 'matt');
@@ -671,9 +688,10 @@ export const serverDown = world => world.stage < 7 && !(world.kills.switch >= 4)
 export function furnish(room) {
   const view = new THREE.Group(), walls = [], ticks = [], still = {};
   const areaAt = (x, z) => Object.keys(room.areas).find(k => { const [a, b, c, d] = room.areas[k]; return x >= a && x <= b && z >= c && z <= d; });
-  const floorAt = (x, z) => room.solids.some(s => s.kind === 'ground' && x > s.x0 && x < s.x1 && z > s.z0 && z < s.z1);
+  const floorAt = (x, z, deep = 0) => room.solids.some(s => s.kind === 'ground' && s.y0 < deep && x > s.x0 && x < s.x1 && z > s.z0 && z < s.z1);
   // Gang und Türlaibungen gehören zu keinem Bereich, werden aber wie die Lobby gestrichen
-  const paintAt = (x, z) => areaAt(x, z) || (floorAt(x, z) ? 'lobby' : undefined);
+  const inWall = (x, z) => room.solids.some(s => s.kind === 'wall' && s.y0 < 0 && x > s.x0 && x < s.x1 && z > s.z0 && z < s.z1);
+  const paintAt = (x, z) => inWall(x, z) ? 'wall' : areaAt(x, z) || (floorAt(x, z, -1) ? 'lobby' : undefined);   // dünner Boden ist die Brücke, also draußen
   const holds = (s, x, y, z) => x > s.x0 - 0.1 && x < s.x1 + 0.1 && z > s.z0 - 0.1 && z < s.z1 + 0.1 && y > s.y0 && y < s.y1;
   const rims = group(view, 0, 0, 0);
   for (const solid of room.solids) {
@@ -687,7 +705,7 @@ export function furnish(room) {
       const block = cube(w, h - 0.01, d), at = block.attributes.position, col = [], c = new THREE.Color();
       for (let i = 0; i < at.count; i++) c.set(at.getY(i) > 0 ? '#1a1636' : '#5546ff').toArray(col, i * 3);
       block.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-      const side = new THREE.Mesh(block, once('pit', () => new THREE.MeshBasicMaterial({ vertexColors: true })));
+      const side = new THREE.Mesh(block, areaAt(x, z) ? once('pit', () => new THREE.MeshBasicMaterial({ vertexColors: true })) : once('sill', () => new THREE.MeshStandardMaterial({ color: '#3a3563', roughness: 0.9 })));   // unter Türen und Brücke wie die Fassade
       side.position.set(x, s.y0 + h / 2 - 0.01, z);
       const geo = new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2), uv = geo.attributes.uv, p = geo.attributes.position;
       for (let i = 0; i < p.count; i++) uv.setXY(i, (p.getX(i) + x) / 4, -(p.getZ(i) + z) / 4);   // Muster läuft über Kanten weiter

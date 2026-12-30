@@ -74,7 +74,7 @@ function office() {
       ...npcs.map(n => npc(n.x, n.z)),
       door(1, -9.7, -9.3, -2, 2), door(3, 9.3, 9.7, -2, 2), door(4, -2, 2, -9.7, -9.3), door(6, -2, 2, 9.3, 9.7), door(7, -2, 2, 60.3, 60.7),
       // Lobby und Gang
-      ground(-10, 10, -10, 10), ground(-2, 2, -16, -10),
+      ground(-9, 9, -9, 9), ground(-10, -9, -2, 2), ground(9, 10, -2, 2), ground(-2, 2, 9, 10), ground(-2, 2, -16, -9),
       wall(-9, -2, 9, 10), wall(2, 9, 9, 10), wall(-2, 2, 9, 10, 4), wall(-9, -2, -10, -9), wall(2, 9, -10, -9), wall(-2, 2, -10, -9, 4),
       wall(-10, -9, -15, -2), wall(-10, -9, 2, 15), wall(-10, -9, -2, 2, 4),
       wall(9, 10, -15, -2), wall(9, 10, 2, 15), wall(9, 10, -2, 2, 4),
@@ -105,7 +105,7 @@ function office() {
       block(-15, -13.8, 3, -44, -36, 'rack'), block(-15, -13.8, 3, -26, -18, 'rack'), block(13.8, 15, 3, -44, -36, 'rack'), block(13.8, 15, 3, -26, -18, 'rack'),
       block(-12, -4, 3, -46, -44.8, 'rack'), block(4, 12, 3, -46, -44.8, 'rack'),
       // Glasbrücke
-      box('ground', -2, 2, -0.6, 0, 10, 24), rail(-2.12, -1.96, 10, 23), rail(1.96, 2.12, 10, 23),
+      box('ground', -2, 2, -0.6, 0, 10, 23), ground(-2, 2, 23, 24), rail(-2.12, -1.96, 10, 23), rail(1.96, 2.12, 10, 23),
       // Rechenzentrum: Kabelschacht quer durch, dahinter ein Loch in der Mitte
       ground(-18, 18, 24, 34), ground(-18, -4, 37.5, 60), ground(4, 18, 37.5, 60), ground(-4, 4, 50, 60), { ...box('plat', -14, -11, -0.6, 0, 34, 37.5), look: 'plank' },
       wall(-19, -2, 23, 24), wall(2, 19, 23, 24), wall(-2, 2, 23, 24, 4), wall(-19, -18, 24, 60), wall(18, 19, 24, 60),

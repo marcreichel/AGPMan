@@ -102,7 +102,8 @@ Neu für 3D:
 - Der Zielkegel reicht 30° nach jeder Seite und 15 m weit. Ein grüner Ring markiert das Ziel.
   Gegner hinter Kisten zählen nicht.
 - Wer auf zwei Gegnern gleichzeitig landet, trifft beide. Im Original verletzt einen der zweite.
-- Die Kamera rückt vor Kisten näher heran. Zimmerwände, die im Weg sind, blendet das Spiel aus.
+- Die Kamera rückt vor Wänden, Türen und Möbeln näher heran und fährt nie hindurch. Ist sie näher als 1 m,
+  blendet das Spiel AGPMan aus, damit man an ihm vorbeischauen kann.
 
 ### Gegner
 
@@ -217,7 +218,7 @@ Darüber haben wir nicht gesprochen, ich habe das Einfachste gewählt:
 Ein Büro bei Abendlicht, Figuren wie aus lackiertem Vinyl. Keine schwarzen Umrisse: Ein heller Saum und das Licht lösen die Figuren vom Hintergrund.
 
 - Oberflächen heißen in `models.js` `satin`, `matt`, `silk`, `gloss`, `metal`, `gold`, `lit` und `glow`. Kanten sind rund, `box()` in `decor.js` macht das.
-- Jeder Bereich hat eigenes Licht (`MOODS`), eigene Lampen (`LAMPS`) und eine eigene Wandverkleidung (`CLAD`).
+- Jeder Bereich hat eigenes Licht (`MOODS`), eigene Lampen (`LAMPS`) und eine eigene Wandverkleidung (`CLAD`). Wandstücke, vor denen kein Raum liegt, bekommen eine schlichte Fassade.
 - Böden spiegeln überall außer im Großraumbüro. Auf Handys sind Spiegelung und Kontaktschatten aus.
 - Wird das Spiel langsamer als 50 Bilder je Sekunde, senkt `pace()` in `main.js` erst die Auflösung und schaltet dann die Spiegelung ab. Läuft es wieder flüssig, geht es stufenweise zurück.
 - Treffer: Die Zeit hält 0,04 bis 0,14 Sekunden an, der Gegner blitzt auf und wird weggestoßen, eine Stoßwelle läuft los, die Kamera ruckt, Gamepad und Android-Handy vibrieren. Alles in `impact()` und `FX` in `main.js`.

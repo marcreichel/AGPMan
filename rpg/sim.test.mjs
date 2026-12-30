@@ -363,6 +363,13 @@ const tests = {
     const wild = readOptions('{"music":9,"sound":-1,"speed":0,"fremd":1}', true);
     assert.deepEqual(wild, { ...freshOptions(true), music: 1, sound: 0, speed: 0.3 }); assert.equal(wild.shake, 0);
   },
+  'Räume: kein Quader steckt in einem anderen'() {
+    for (const room of ['test', 'boss', 'office']) {
+      const all = createWorld(rnd, room, room === 'office' ? freshProgress() : null).room.solids;
+      const deep = (a, b, k) => Math.min(a[k + 1], b[k + 1]) - Math.max(a[k + 0], b[k + 0]);
+      all.forEach((a, i) => { for (const b of all.slice(i + 1)) assert.ok(['x', 'y', 'z'].some(k => deep(a, b, k) < 1e-6), room + ': ' + JSON.stringify([a, b])); });
+    }
+  },
   'Sichtstrahl endet an der Wand'() {
     near(raycast(world().room.solids, { x: 0, y: 1, z: 10 }, { x: 0, y: 0, z: 1 }, 50), 10, 1e-9, 'Abstand');
   },
