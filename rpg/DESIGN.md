@@ -184,6 +184,10 @@ Ein Büro bei Abendlicht, Figuren wie aus lackiertem Vinyl. Keine schwarzen Umri
 - Wird das Spiel langsamer als 50 Bilder je Sekunde, senkt `pace()` in `main.js` erst die Auflösung und schaltet dann die Spiegelung ab. Läuft es wieder flüssig, geht es stufenweise zurück.
 - Treffer: Die Zeit hält 0,04 bis 0,14 Sekunden an, der Gegner blitzt auf und wird weggestoßen, eine Stoßwelle läuft los, die Kamera ruckt, Gamepad und Android-Handy vibrieren. Alles in `impact()` und `FX` in `main.js`. Wer im System weniger Bewegung einstellt, bekommt kein Wackeln.
 - Feststellungen holen 0,45 Sekunden sichtbar aus (`T.windUp`), mit rotem Ausrufezeichen und Ton, erst dann fliegt der Zettel. Incidents und Boss ducken sich vor dem Sprung.
+- Feststellungen gehen mit demselben Schrittmodell wie AGPMan, lesen dabei auf dem Klemmbrett und schauen auf, wenn er näher kommt. Der erste Treffer schlägt ihnen den Hut vom Kopf.
+- Kim und Toni verlagern ihr Gewicht, blinzeln, schauen erst mit dem Kopf und drehen dann den Körper. Sie winken zur Begrüßung, bewegen beim Reden Mund und Hände und machen ab und zu etwas Eigenes (Headset, Armbanduhr, Ordner). Alles in `makeNpc()`.
+- Schritte klingen je nach Boden: Stein in der Lobby, Teppich im Büro, Holz im Archiv, Metall in der Arena (`STEPS` in `main.js`). Das Modell meldet jeden Fußaufsatz über `userData.onStep`, so passen Bild und Ton zusammen.
+- Raumklang (`AIR` und `SPOTS` in `main.js`): Lüftung und Brummen je Bereich, dazu Geräusche von Geräten, die dort wirklich stehen, mit Richtung und Entfernung: Wanduhr, Kaffeemaschine, Kopierer, Wasserspender, Telefon, Regale, Server, das Feuer des Bosses. Alles liegt leiser als die Musik.
 - Schrift: Bricolage Grotesque, auch auf Schildern und Postern. Gold ist für Wichtiges reserviert: Hauptknopf, Fortschritt, Skillpunkte.
 - Im Startbild und in Gesprächen führt das Spiel die Kamera.
 

@@ -194,10 +194,16 @@ function stride(ph, run) {
   };
 }
 // Winkel von Oberschenkel und Unterschenkel, damit der Knöchel z vor und h unter der Hüfte ist. Das Knie zeigt nach vorn.
-function legTo(z, h) {
-  const d = Math.min(THIGH + SHIN - 0.001, Math.max(0.12, Math.hypot(z, h))), to = Math.atan2(z, h);
-  return [to + Math.acos((THIGH ** 2 + d * d - SHIN ** 2) / (2 * THIGH * d)), to - Math.acos((SHIN ** 2 + d * d - THIGH ** 2) / (2 * SHIN * d))];
+function legTo(z, h, a = THIGH, b = SHIN) {
+  const d = Math.min(a + b - 0.001, Math.max(0.12, Math.hypot(z, h))), to = Math.atan2(z, h);
+  return [to + Math.acos((a * a + d * d - b * b) / (2 * a * d)), to - Math.acos((b * b + d * d - a * a) / (2 * b * d))];
 }
+function plant(leg, z, h, tilt, a, b) {
+  const w = legTo(z, h, a, b);
+  leg.pose(w[0], w[1]);
+  leg.end.rotation.x = w[1] - tilt;
+}
+const mix = (a, b, k) => a + (b - a) * k, easing = dt => k => 1 - Math.exp(-dt * k);
 
 export function makeHero() {
   const root = new THREE.Group(), body = group(root, 0, 0, 0), hips = group(body, 0, 0, 0);
@@ -281,9 +287,8 @@ export function makeHero() {
 
   // Weiche Übergänge: Anteil Laufen, Luft, Wurf, dazu Tempo und Kurvenlage
   let blink = 3, phase = 0, lastRun = 0, move = 0, fly = 0, toss = 0, pace = 0, turned = 0, facing = 0, lift = 0;
-  const mix = (a, b, k) => a + (b - a) * k;
   root.userData.update = (P, t, dt) => {
-    const speed = Math.min(1, Math.hypot(P.vx, P.vz) / 8.4), air = !P.onGround, ease = k => 1 - Math.exp(-dt * k);
+    const speed = Math.min(1, Math.hypot(P.vx, P.vz) / 8.4), air = !P.onGround, ease = easing(dt), stepped = Math.floor(phase * 2);
     move += ((speed > 0.06 ? 1 : 0) - move) * ease(16);
     fly += ((air ? 1 : 0) - fly) * ease(18);
     toss += ((P.shootT > 0 ? 1 : 0) - toss) * ease(P.shootT > 0 ? 45 : 14);
@@ -294,6 +299,7 @@ export function makeHero() {
     lift += ((air ? Math.max(-0.25, Math.min(1, -P.vy / 20)) : 0) - lift) * ease(10);
     phase += Math.max(0, P.run - lastRun) * mix(2.4, 1, pace) / (Math.PI * 2);   // langsam macht er kürzere Schritte
     lastRun = P.run;
+    if (Math.floor(phase * 2) !== stepped && move > 0.5 && !air) root.userData.onStep?.(pace);
 
     const run = ramp(0.25, 0.9, pace), beat = Math.cos((phase * 2 - mix(0.52, 0.22, run)) * Math.PI * 2);   // 1, wenn das Gewicht auf einem Bein liegt
     const swing = Math.cos(phase * Math.PI * 2), rise = mix(0.012, -0.035, run) * beat, ground = move * (1 - fly), breath = Math.sin(t * 2);
@@ -454,29 +460,32 @@ function makeBoss() {
 }
 
 function makeFinding() {
-  const root = new THREE.Group();
+  const LEG = 0.18, HIPS = 0.46, FOOT = HIPS - 2 * LEG;
+  const root = new THREE.Group(), body = group(root, 0, 0, 0), waist = group(body, 0, 0.5, 0), chest = group(waist, 0, -0.5, 0);
   const legs = [-1, 1].map(s => {
-    const l = limb(root, s * 0.13, 0.46, 0, 0.18, 0.18, 0.085, 0.075, '#334155');
+    const l = limb(body, s * 0.13, HIPS, 0, LEG, LEG, 0.085, 0.075, '#334155');
     part(l.end, sphere(0.1, 1, 0.6, 1.5), '#111827', 0, -0.02, 0.05);
     return l;
   });
-  part(root, new THREE.CylinderGeometry(0.27, 0.33, 0.62, 20).scale(1, 1, 0.72), '#64748b', 0, 0.76);
-  part(root, new THREE.ConeGeometry(0.13, 0.3, 3).rotateX(Math.PI).rotateY(Math.PI).scale(1, 1, 0.3), '#ffffff', 0, 0.93, 0.2);
-  part(root, new THREE.OctahedronGeometry(0.07).scale(0.7, 2.6, 0.5), '#dc2626', 0, 0.84, 0.25);
+  part(chest, new THREE.CylinderGeometry(0.27, 0.33, 0.62, 20).scale(1, 1, 0.72), '#64748b', 0, 0.76);
+  part(chest, new THREE.ConeGeometry(0.13, 0.3, 3).rotateX(Math.PI).rotateY(Math.PI).scale(1, 1, 0.3), '#ffffff', 0, 0.93, 0.2);
+  part(chest, new THREE.OctahedronGeometry(0.07).scale(0.7, 2.6, 0.5), '#dc2626', 0, 0.84, 0.25);
   const arms = [-1, 1].map(s => {
-    const a = limb(root, s * 0.33, 0.98, 0, 0.17, 0.16, 0.075, 0.065, '#64748b');
+    const a = limb(chest, s * 0.33, 0.98, 0, 0.17, 0.16, 0.075, 0.065, '#64748b');
     part(a.end, sphere(0.085), '#e8b892', 0, -0.03);
     return a;
   });
+  const sheet = part(arms[0].end, new THREE.BoxGeometry(0.26, 0.34, 0.02), '#ffffff', 0, -0.15, 0.03);   // der Zettel, den er gleich wirft
+  sheet.userData.keep = true;
   // Klemmbrett in der linken Hand
-  const board = group(root, 0.27, 0.78, 0.36);
+  const board = group(chest, 0.27, 0.78, 0.36);
   board.rotation.set(-0.35, -0.25, 0);
   part(board, new THREE.BoxGeometry(0.36, 0.46, 0.03), '#92400e');
   part(board, new THREE.BoxGeometry(0.29, 0.36, 0.02), '#ffffff', 0, -0.02, 0.02);
   part(board, new THREE.BoxGeometry(0.14, 0.06, 0.05), '#94a3b8', 0, 0.21, 0.02);
   redCross(board, 0.2, 0.035);
 
-  const head = group(root, 0, 1.3, 0);
+  const head = group(chest, 0, 1.3, 0);
   part(head, sphere(0.25), '#e8b892');
   hair(head, 0.25, '#57534e', 'toni');
   for (const s of [-1, 1]) {
@@ -490,16 +499,45 @@ function makeFinding() {
   part(hat, new THREE.CylinderGeometry(0.2, 0.22, 0.24, 24), '#1f2937', 0, 0.13);
   part(hat, new THREE.CylinderGeometry(0.224, 0.226, 0.05, 24), '#7f1d1d', 0, 0.045);
 
-  root.userData.update = e => {
-    root.rotation.y = turn(root.rotation.y, e.dir, 0.15);
-    const still = e.pauseT > 0 || e.windT > 0, l = still ? 0 : Math.sin(e.t * 8) * 0.5;
-    legs[0].pose(l, l); legs[1].pose(-l, -l);
+  let last = null, phase = 0, move = 0, look = 0, gaze = 0, hatT = 0;
+  root.userData.update = (e, P) => {
+    if (last === null) root.rotation.y = e.dir;
+    const dt = Math.min(0.1, e.t - (last ?? e.t)), ease = easing(dt), speed = Math.hypot(e.vx, e.vz);
+    last = e.t;
+    root.rotation.y = turn(root.rotation.y, e.dir, ease(9));
+    // Kurze, eilige Schritte. 1,3 Doppelschritte je Meter passen zur Schrittlänge in stride(), so rutschen die Füße nicht
+    const stepped = Math.floor(phase * 2);
+    move += ((speed > 0.1 ? 1 : 0) - move) * ease(10);
+    phase += speed * dt * 1.3;
+    if (Math.floor(phase * 2) !== stepped) root.userData.onStep?.();
+    const swing = Math.cos(phase * Math.PI * 2), side = Math.sin(phase * Math.PI * 2), beat = Math.cos((phase * 2 - 0.52) * Math.PI * 2);
+
     // Wurf: Er lehnt sich zurück und hebt den Arm, dann schnellt alles nach vorn
-    const up = e.windT > 0 ? ramp(0, 0.6, 1 - e.windT / 0.45) : 0, out = e.pauseT > 0 ? ramp(0, 0.3, 1 - e.pauseT / 0.35) : 0;
-    root.rotation.x = -up * 0.22 + (e.pauseT > 0 ? 0.28 * (1 - out) : 0);
-    if (still) arms[0].pose(e.windT > 0 ? up * 3 : 1.2 - out, e.windT > 0 ? up * 3.5 : 1.3 - out); else arms[0].pose(-l * 0.8, -l * 0.8 + 0.3);
-    arms[1].pose(0.55, 1.5);
-    hat.visible = e.hp === e.maxHp;                            // der erste Treffer kostet den Hut
+    const up = e.windT > 0 ? ramp(0, 0.6, 1 - e.windT / 0.45) : 0, snap = e.pauseT > 0 ? 1 - ramp(0, 1, 1 - e.pauseT / 0.35) : 0, brace = Math.max(up, snap);
+    body.position.set(side * -0.02 * move, -0.03 * Math.max(move, brace) + beat * 0.012 * move, (snap - up) * 0.06);
+    waist.rotation.set(0.07 * move - up * 0.3 + snap * 0.38 - e.hitT * 1.6, swing * 0.1 * move - up * 0.35 + snap * 0.3, side * 0.05 * move);
+    legs.forEach((l, i) => {
+      const g = stride((phase + i * 0.5) % 1, 0);
+      plant(l, g.z * move + (i ? 0.13 : -0.13) * brace - body.position.z, HIPS + body.position.y - FOOT - g.y * 0.8 * move, g.tilt * move, LEG, LEG);
+    });
+    let upper = -swing * 0.5 * move, fore = upper + 0.35;
+    upper = mix(mix(upper, 2.7, up), 0.9, snap); fore = mix(mix(fore, 3, up), 0.8, snap);
+    arms[0].pose(upper, fore);
+    arms[0].top.rotation.z = -0.1 - up * 0.55;
+    sheet.visible = up > 0.2;
+    arms[1].pose(0.55 + beat * 0.03 * move, 1.5 + beat * 0.04 * move);
+
+    // Liest im Gehen auf dem Klemmbrett und schaut erst auf, wenn AGPMan näher kommt
+    const near = Math.hypot(P.x - e.x, P.z - e.z) < 8, to = turn(0, Math.atan2(P.x - e.x, P.z - e.z) - root.rotation.y, 1);
+    look += ((near && Math.abs(to) < 1.9 || brace ? 1 : 0) - look) * ease(7);
+    gaze += ((look > 0.3 ? Math.max(-1.1, Math.min(1.1, to)) : 0.25 + Math.sin(e.t * 0.9) * 0.12) - gaze) * ease(8);
+    head.rotation.set(mix(0.36 + beat * 0.03 * move, -0.05, look) + up * 0.2 - snap * 0.3 - e.hitT * 1.2, gaze - waist.rotation.y, -side * 0.04 * move);
+
+    // Der erste Treffer kostet den Hut, er fliegt nach hinten weg
+    if (e.hp < e.maxHp) hatT += dt;
+    hat.visible = hatT < 0.8;
+    hat.position.set(hatT * 0.6, 0.17 + hatT * 3.4 - hatT * hatT * 6, -0.01 - hatT * 1.9);
+    hat.rotation.set(-hatT * 8, 0, -hatT * 3);
   };
   return root;
 }
@@ -609,36 +647,43 @@ const LOOKS = {
   kim: { top: '#0d9488', legs: '#1e3a5f', skin: '#c98d62', hair: '#3b2314' },
   toni: { top: '#9f1239', legs: '#27272a', skin: '#f2c6a0', hair: '#a8a29e' },
 };
+const HIPS = 0.62, NPC_LEG = 0.51, NPC_FOOT = HIPS - NPC_LEG;
 export function makeNpc(id) {
-  const L = LOOKS[id], root = new THREE.Group();
-  for (const s of [-1, 1]) {
-    const l = limb(root, s * 0.13, 0.62, 0, 0.27, 0.24, 0.1, 0.085, L.legs);
+  const L = LOOKS[id], root = new THREE.Group(), kim = id === 'kim';
+  const body = group(root, 0, 0, 0), hips = group(body, 0, HIPS, 0), waist = group(body, 0, 0.7, 0), chest = group(waist, 0, -0.7, 0);
+  const legs = [-1, 1].map(s => {
+    const l = limb(hips, s * 0.13, 0, 0, 0.27, 0.24, 0.1, 0.085, L.legs);
     part(l.end, sphere(0.11, 1, 0.6, 1.5), '#f8fafc', 0, -0.02, 0.05);
-  }
+    return l;
+  });
   const v = (a, b) => new THREE.Vector2(a, b);
-  part(root, new THREE.LatheGeometry([v(0, 0.56), v(0.27, 0.57), v(0.29, 0.75), v(0.31, 1.05), v(0.33, 1.2), v(0.26, 1.34), v(0.12, 1.4), v(0, 1.4)], 40).scale(1, 1, 0.68), L.top);
+  part(chest, new THREE.LatheGeometry([v(0, 0.56), v(0.27, 0.57), v(0.29, 0.75), v(0.31, 1.05), v(0.33, 1.2), v(0.26, 1.34), v(0.12, 1.4), v(0, 1.4)], 40).scale(1, 1, 0.68), L.top);
   const arms = [-1, 1].map(s => {
-    const a = limb(root, s * 0.36, 1.2, 0, 0.23, 0.2, 0.085, 0.075, L.top);
+    const a = limb(chest, s * 0.36, 1.2, 0, 0.23, 0.2, 0.085, 0.075, L.top);
     part(a.end, sphere(0.085), L.skin, 0, -0.04);
     return a;
   });
   // Dienstausweis am Band
-  part(root, new THREE.BoxGeometry(0.02, 0.34, 0.01), C.indigo, -0.05, 1.13, 0.225).rotation.z = 0.2;
-  part(root, new THREE.BoxGeometry(0.02, 0.34, 0.01), C.indigo, 0.05, 1.13, 0.225).rotation.z = -0.2;
-  part(root, new THREE.BoxGeometry(0.15, 0.2, 0.02), '#ffffff', 0, 0.92, 0.24);
-  part(root, new THREE.BoxGeometry(0.09, 0.09, 0.01), C.indigoL, 0, 0.94, 0.255);
+  part(chest, new THREE.BoxGeometry(0.02, 0.34, 0.01), C.indigo, -0.05, 1.13, 0.225).rotation.z = 0.2;
+  part(chest, new THREE.BoxGeometry(0.02, 0.34, 0.01), C.indigo, 0.05, 1.13, 0.225).rotation.z = -0.2;
+  part(chest, new THREE.BoxGeometry(0.15, 0.2, 0.02), '#ffffff', 0, 0.92, 0.24);
+  part(chest, new THREE.BoxGeometry(0.09, 0.09, 0.01), C.indigoL, 0, 0.94, 0.255);
 
-  const head = group(root, 0, 1.62, 0);
+  const head = group(chest, 0, 1.62, 0);
   part(head, sphere(0.29), L.skin);
   part(head, sphere(0.04, 1, 0.9, 1), L.skin, 0, -0.045, 0.285);
   for (const s of [-1, 1]) part(head, sphere(0.062, 0.55, 1, 0.8), L.skin, s * 0.29, -0.03, -0.01);
   hair(head, 0.29, L.hair, id);
+  const lids = [];
+  let folder = null;
   for (const s of [-1, 1]) {
-    part(head, sphere(0.042, 1, 1.25, 0.5), '#1c1917', s * 0.1, 0.0, 0.275);
+    const eye = part(head, sphere(0.042, 1, 1.25, 0.5), '#1c1917', s * 0.1, 0.0, 0.275);
+    eye.userData.keep = true;                                     // blinzeln einzeln
+    lids.push(eye);
     part(head, new THREE.BoxGeometry(0.1, 0.02, 0.02), L.hair, s * 0.1, 0.1, 0.27);
   }
   part(head, new THREE.TorusGeometry(0.08, 0.012, 6, 14, Math.PI * 0.7).rotateZ(Math.PI * 1.15), '#7c2d12', 0, -0.08, 0.265).rotation.x = 0.3;
-  if (id === 'kim') {
+  if (kim) {
     // Dutt mit Haargummi
     const bun = sphere(0.15, 1, 1, 0.9), p = bun.attributes.position;
     for (let i = 0; i < p.count; i++) {
@@ -650,25 +695,85 @@ export function makeNpc(id) {
     part(head, new THREE.TorusGeometry(0.085, 0.028, 10, 28), L.top, 0, 0.13, -0.285).rotation.x = 0.4;
     part(head, new THREE.TorusGeometry(0.33, 0.025, 8, 24, Math.PI), '#1f2937', 0, 0.02);
     for (const s of [-1, 1]) part(head, new THREE.CylinderGeometry(0.09, 0.09, 0.07, 16).rotateZ(Math.PI / 2), '#1f2937', s * 0.31);
-    part(root, new THREE.TorusGeometry(0.17, 0.07, 8, 20).rotateX(Math.PI / 2), '#0f766e', 0, 1.37, -0.04);   // Kapuze
+    part(chest, new THREE.TorusGeometry(0.17, 0.07, 8, 20).rotateX(Math.PI / 2), '#0f766e', 0, 1.37, -0.04);   // Kapuze
   } else {
     for (const s of [-1, 1]) part(head, new THREE.TorusGeometry(0.075, 0.013, 8, 20), '#111111', s * 0.1, 0, 0.285);
     part(head, new THREE.BoxGeometry(0.06, 0.014, 0.014), '#111111', 0, 0.01, 0.295);
-    const folder = group(root, 0.24, 1.0, 0.3);
+    folder = group(chest, 0.24, 1.0, 0.3);
     folder.rotation.set(-0.2, -0.3, 0.1);
     part(folder, new THREE.BoxGeometry(0.32, 0.42, 0.09), C.indigo);
     part(folder, new THREE.BoxGeometry(0.16, 0.1, 0.01), '#ffffff', 0, 0.08, 0.05);
   }
+  const mouth = part(head, sphere(0.05, 1, 0.8, 0.45), '#6b1d14', 0, -0.135, 0.262);
+  mouth.userData.keep = true;                                     // nur beim Reden zu sehen
   const mark = group(root, 0, 2.35, 0);                                               // Ausrufezeichen: hat etwas zu sagen
   part(mark, new THREE.CylinderGeometry(0.09, 0.05, 0.34, 14), C.gold, 0, 0.2);
   part(mark, sphere(0.065), C.gold, 0, -0.08);
-  root.userData.update = (n, P, t, news) => {
-    const near = Math.hypot(P.x - n.x, P.z - n.z) < 6;
-    root.rotation.y = turn(root.rotation.y, near ? Math.atan2(P.x - n.x, P.z - n.z) : -Math.sign(n.x) * 0.5, 0.06);
-    const b = Math.sin(t * 2 + n.x);
-    root.scale.y = 1 + b * 0.008;
-    arms[0].pose(0.05 + b * 0.04, 0.2 + b * 0.05);
-    if (id === 'toni') arms[1].pose(0.5, 1.7); else arms[1].pose(-0.05 - b * 0.04, 0.15);
+  // Steht nie ganz still: Gewicht wandert von Bein zu Bein, der Kopf schaut zuerst, der Körper dreht nach.
+  // Ab und zu eine Geste: Kim winkt, greift ans Headset und wippt zur Musik, Toni winkt, schaut auf die Uhr und liest im Ordner.
+  let home = null, turning = false, shuffle = 0, side = 1, sideT = 3, shift = 0, gaze = 0, nod = 0, talkK = 0, blink = 2, met = false;
+  let act = null, actT = 0, wait = 4;
+  const TIMES = { wave: 2.2, headset: 3.2, watch: 2.4, read: 3.6 };
+  root.userData.update = (n, P, t, dt, news, speaking) => {
+    home ??= root.rotation.y = -Math.sign(n.x) * 0.5;
+    const ease = easing(dt), away = Math.hypot(P.x - n.x, P.z - n.z), near = away < 7;
+    const to = turn(0, (near ? Math.atan2(P.x - n.x, P.z - n.z) : home) - root.rotation.y, 1);
+    if (Math.abs(to) > (away < 3 ? 0.25 : 0.7)) turning = true;
+    if (Math.abs(to) < 0.06) turning = false;
+    const spin = turning ? to * ease(4) : 0;
+    root.rotation.y += spin;
+    shuffle += ((dt && Math.abs(spin / dt) > 0.35 ? 1 : 0) - shuffle) * ease(9);
+    talkK += ((speaking ? 1 : 0) - talkK) * ease(10);
+
+    // Gesten
+    if (!near && away > 9) met = false;
+    if (near && !met) { met = true; act = 'wave'; actT = 0; }
+    if (act && (actT += dt) > TIMES[act]) { act = null; wait = 3 + Math.random() * 5; }
+    if (!act && !speaking && (wait -= dt) < 0) { act = news && near && away > 3 ? 'wave' : kim ? 'headset' : Math.random() < 0.5 ? 'watch' : 'read'; actT = 0; }
+    if (speaking && act !== 'wave') act = null;
+    const k = act ? ramp(0, 0.35, actT) * ramp(TIMES[act], TIMES[act] - 0.4, actT) : 0, g = what => act === what ? k : 0;
+    const wave = g('wave'), headset = g('headset'), watch = g('watch'), read = g('read');
+
+    // Standbein und Spielbein, beim Drehen kleine Schritte
+    if ((sideT -= dt) < 0) { side = -side; sideT = 3.5 + Math.random() * 4; }
+    shift += (side * (1 - shuffle) - shift) * ease(2.2);
+    const breath = Math.sin(t * 1.9 + n.x), tilt = shift * 0.07, groove = kim && !near ? Math.sin(t * 5.86) : 0;   // 56 Schläge je Minute, wie die Musik der Lobby
+    body.position.set(shift * 0.035, -0.014 - Math.abs(groove) * 0.008, 0);
+    hips.rotation.z = tilt;
+    legs.forEach((l, i) => {
+      const s = i ? 1 : -1, free = Math.max(0, -s * shift), lift = Math.max(0, Math.sin(t * 11 + i * Math.PI)) * 0.06 * shuffle;
+      const tap = groove && i ? Math.max(0, groove) * 0.3 * (1 - shuffle) : 0;
+      plant(l, free * 0.07, HIPS + body.position.y + s * 0.13 * tilt - NPC_FOOT - lift, tap, 0.27, 0.24);
+      l.top.rotation.z = -tilt - (body.position.x - s * free * 0.02) / NPC_LEG;
+    });
+    waist.rotation.set(breath * 0.012 + read * 0.05 + talkK * 0.03, Math.sin(t * 0.5 + n.x) * 0.04 + talkK * Math.sin(t * 2.3) * 0.06, -tilt * 1.1 + groove * 0.02);
+    waist.position.y = 0.7 + breath * 0.004;
+
+    // Kopf
+    const idle = Math.sin(t * 0.37 + n.x) * Math.sin(t * 0.23) * 0.5, busy = Math.max(watch, read);
+    gaze += ((near ? Math.max(-1.1, Math.min(1.1, to)) : idle) * (1 - busy) + (read * 0.3 - watch * 0.3) - gaze) * ease(6);
+    nod += (busy * 0.42 + groove * 0.07 + talkK * Math.sin(t * 5.3) * 0.06 - nod) * ease(12);
+    head.rotation.set(nod, gaze - waist.rotation.y, (headset ? 0.12 * headset : 0) - wave * 0.08 + tilt * 0.6);
+    blink -= dt;
+    if (blink < -0.12) blink = 1.8 + Math.random() * 3.5;
+    for (const l of lids) l.scale.y = blink < 0 ? 0.12 : 1;
+    mouth.visible = talkK > 0.05;
+    mouth.scale.y = talkK * (0.25 + 0.75 * Math.abs(Math.sin(t * 9.1) * Math.sin(t * 5.7 + 1)));
+
+    // Arme. Redet jemand, reden die Hände mit
+    const say = talkK * (0.75 + 0.25 * Math.sin(t * 2.1)), poses = [
+      [0.05 + breath * 0.03, 0.22 + breath * 0.04, 0.1],
+      kim ? [-0.03 - breath * 0.03, 0.18, 0.1] : [0.5 + breath * 0.02 - read * 0.05, 1.7 + breath * 0.02 + read * 0.25, 0],
+    ];
+    const reach = (i, k, a, b, out) => { poses[i] = [mix(poses[i][0], a, k), mix(poses[i][1], b, k), mix(poses[i][2], out, k)]; };
+    reach(0, say, 0.35 + Math.sin(t * 3.7) * 0.15, 1.45 + Math.sin(t * 4.9) * 0.3, 0.28);
+    if (kim) reach(1, say * 0.8, 0.25 + Math.sin(t * 3.1 + 2) * 0.15, 1.3 + Math.sin(t * 4.3 + 1) * 0.3, 0.25);
+    reach(0, wave, 2.5, 2.9, 0.5 + Math.sin(t * 11) * 0.22);
+    reach(0, headset, 2.15, 3.5, 0.24);
+    reach(0, watch, 0.75, 1.75, -0.35);
+    arms.forEach((a, i) => { a.pose(poses[i][0], poses[i][1]); a.top.rotation.z = (i ? 1 : -1) * poses[i][2]; });
+    if (folder) { folder.position.y = 1 + read * 0.06 + breath * 0.004; folder.rotation.x = -0.2 - read * 0.45; }
+
     mark.visible = news;
     mark.position.y = 2.35 + Math.abs(Math.sin(t * 3)) * 0.18;
     mark.rotation.y = t * 2;

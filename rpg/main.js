@@ -125,6 +125,7 @@ function buildRoom() {
 buildRoom();
 
 const hero = makeHero();
+hero.userData.onStep = pace => footstep(world.P, 0.7 + pace * 0.8);
 scene.add(hero);
 const flat = (geo, color, opacity) => {
   const m = new THREE.Mesh(geo.rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false }));
@@ -144,6 +145,7 @@ function tone(f0, f1, dur, type = 'square', vol = 0.06, delay = 0, out = null) {
   if (!ac || muted) return;
   const t = ac.currentTime + delay, o = ac.createOscillator(), g = ac.createGain();
   o.type = type;
+  g.gain.value = 0;   // sonst rutscht der erste Augenblick in voller Lautstärke durch und knackt
   o.frequency.setValueAtTime(f0, t);
   o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t + dur);
   g.gain.setValueAtTime(vol, t);
@@ -153,7 +155,52 @@ function tone(f0, f1, dur, type = 'square', vol = 0.06, delay = 0, out = null) {
   o.start(t);
   o.stop(t + dur + 0.02);
 }
+// Rauschen durch einen Filter: Schritte, Zischen, Klicken, das Becken der Musik
+let noiseBuf = null;
+function hiss() {
+  if (!noiseBuf) {
+    noiseBuf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const src = ac.createBufferSource();
+  src.buffer = noiseBuf; src.loop = true;
+  return src;
+}
+function noise(dur, type, freq, q, vol, delay = 0, out = null) {
+  if (!ac || muted) return;
+  const t = ac.currentTime + delay, src = hiss(), f = ac.createBiquadFilter(), g = ac.createGain();
+  f.type = type; f.frequency.value = freq; f.Q.value = q;
+  g.gain.value = 0;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  src.connect(f); f.connect(g); g.connect(out || ac.destination);
+  src.start(t, Math.random()); src.stop(t + dur + 0.02);
+}
+// Ausgang für etwas, das im Raum steht: leiser mit der Entfernung, links oder rechts je nach Blick. null: zu weit weg
+function place(x, z, range, vol = 1) {
+  const dx = x - world.P.x, dz = z - world.P.z, k = 1 - Math.hypot(dx, dz) / range;
+  if (!ac || muted || k <= 0) return null;
+  const g = ac.createGain(), p = ac.createStereoPanner();
+  g.gain.value = k * vol;
+  p.pan.value = clamp((dx * Math.cos(yaw) - dz * Math.sin(yaw)) / 5, -1, 1) * 0.7;
+  g.connect(p); p.connect(ac.destination);
+  return g;
+}
+// Schritte klingen je nach Boden anders. k: Wucht
+const FLOOR = { lobby: 'stone', office: 'carpet', archive: 'wood', arena: 'metal' }, LOOK = { cloud: 'cloud', sofa: 'carpet', rack: 'metal' };
+const STEPS = {
+  stone: (k, r, o) => { noise(0.03, 'bandpass', 2100 * r, 1.2, 0.09 * k, 0, o); tone(170 * r, 80, 0.06, 'sine', 0.07 * k, 0, o); },
+  carpet: (k, r, o) => { noise(0.08, 'lowpass', 520 * r, 0.7, 0.17 * k, 0, o); tone(110 * r, 60, 0.07, 'sine', 0.06 * k, 0, o); },
+  wood: (k, r, o) => { noise(0.035, 'bandpass', 1100 * r, 1.4, 0.09 * k, 0, o); tone(210 * r, 120, 0.08, 'triangle', 0.075 * k, 0, o); },
+  metal: (k, r, o) => { noise(0.04, 'bandpass', 1500 * r, 2, 0.09 * k, 0, o); tone(330 * r, 290 * r, 0.12, 'triangle', 0.025 * k, 0, o); tone(140 * r, 70, 0.07, 'sine', 0.07 * k, 0, o); },
+  cloud: (k, r, o) => noise(0.16, 'lowpass', 900 * r, 0.5, 0.09 * k, 0, o),
+};
+function footstep(at, k, out = null) {
+  const on = world.room.solids.find(s => at.x >= s.x0 && at.x <= s.x1 && at.z >= s.z0 && at.z <= s.z1 && Math.abs(s.y1 - at.y) < 0.1);
+  STEPS[LOOK[on?.look] || (on?.look ? 'wood' : FLOOR[world.area] || 'stone')](k, 0.9 + Math.random() * 0.2, out);
+}
 const sfx = {
+  land: e => footstep(e, 2.6),
   jump: () => tone(320, 680, 0.14, 'square', 0.04),
   stomp: () => { tone(520, 110, 0.16, 'triangle', 0.12); tone(1400, 700, 0.08, 'sine', 0.04, 0.02); },
   shoot: () => { tone(700, 1400, 0.06, 'square', 0.025); tone(1400, 1800, 0.05, 'sine', 0.02, 0.05); },
@@ -185,7 +232,7 @@ const SONGS = {
   lobby: { id: 5, bpm: 56, key: 50, calm: true, chords: [[0, 0], [7, 0], [9, 1], [5, 0]] },       // Titelmusik: lange Flächen
 };
 const hash = i => { const v = Math.sin(i * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); };
-let musicOut = null, noiseBuf = null, song = null, mStep = 0, mNext = 0;
+let musicOut = null, song = null, mStep = 0, mNext = 0;
 function note(n, dur, type, vol, t) {
   const f = 440 * 2 ** ((n - 69) / 12);
   tone(f, f, dur, type, vol, t - ac.currentTime, musicOut);
@@ -202,17 +249,7 @@ function pad(n, dur, vol, t) {
     o.connect(g); o.start(t); o.stop(t + dur + 0.05);
   }
 }
-function hat(t, vol) {
-  if (!noiseBuf) {
-    noiseBuf = ac.createBuffer(1, Math.floor(ac.sampleRate * 0.05), ac.sampleRate);
-    const d = noiseBuf.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-  }
-  const src = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
-  src.buffer = noiseBuf; f.type = 'highpass'; f.frequency.value = 7000;
-  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.04);
-  src.connect(f); f.connect(g); g.connect(musicOut); src.start(t);
-}
+const hat = (t, vol) => noise(0.04, 'highpass', 7000, 1, vol, t - ac.currentTime, musicOut);
 function music() {
   const want = !ac || muted || mode === 'menu' ? null : world.boss?.alive && world.boss.area === world.area ? 'boss' : SONGS[world.area] ? world.area : 'office';
   if (want !== song) {   // noch klingende Noten des alten Stücks sofort abschneiden
@@ -246,6 +283,45 @@ function music() {
       }
     }
     mStep++; mNext += sp;
+  }
+}
+
+// Raumklang: Lüftung und Brummen laufen durch, dazu ab und zu ein Geräusch von einem Gerät, das dort wirklich steht.
+// Lüftung: Tiefpass in Hz und Lautstärke, Rauschen der Geräte: Mittenfrequenz und Lautstärke, Brummen: Tonhöhe und Lautstärke
+const AIR = { lobby: [380, 0.1, 900, 0.006, 100, 0.003], office: [460, 0.12, 1300, 0.014, 100, 0.004], archive: [260, 0.12, 700, 0.003, 120, 0.006], arena: [520, 0.16, 780, 0.05, 146, 0.008] };
+const rnd = (a, b) => a + Math.random() * (b - a), repeat = (n, f) => { for (let i = 0; i < n; i++) f(i); };
+// Bereich, Ort, Hörweite, Pause zwischen zwei Geräuschen in Sekunden, Klang
+const SPOTS = [
+  ['lobby', () => [0, 9], 8, 1, 1, (o, n) => noise(0.014, 'bandpass', n % 2 ? 3400 : 2700, 3, 0.09, 0, o)],                       // Wanduhr
+  ['lobby', () => [8.3, 5.2], 13, 14, 28, o => { noise(1.9, 'bandpass', 3000, 0.8, 0.05, 0, o); repeat(9, i => tone(rnd(150, 230), 330, 0.09, 'sine', 0.05, 0.5 + i * 0.16, o)); }],   // Kaffeemaschine
+  ['office', () => [-13.9, 13], 24, 13, 26, o => repeat(4, i => { noise(0.3, 'bandpass', 1250, 1.5, 0.09, i * 0.62, o); tone(118, 150, 0.4, 'triangle', 0.035, i * 0.62, o); noise(0.03, 'highpass', 2500, 1, 0.05, i * 0.62 + 0.42, o); })],   // Kopierer
+  ['office', () => [-10.8, -13.3], 18, 9, 20, o => repeat(4, i => tone(rnd(190, 260), rnd(430, 560), 0.1, 'sine', 0.09, i * 0.13 + Math.random() * 0.05, o))],   // Wasserspender
+  ['office', () => [-20.5, -5.2], 30, 24, 50, o => repeat(2, r => repeat(14, i => tone(i % 2 ? 1180 : 940, i % 2 ? 1180 : 940, 0.055, 'triangle', 0.045, r * 1.7 + i * 0.05, o)))],   // Telefon, niemand geht ran
+  ['archive', () => [rnd(14, 38), -6], 26, 10, 22, o => { tone(rnd(85, 110), 68, 0.5, 'triangle', 0.09, 0, o); repeat(5, i => noise(0.03, 'bandpass', rnd(500, 800), 5, 0.12, i * 0.08, o)); }],   // Regal knarzt
+  ['archive', () => [rnd(14, 38), 4], 24, 8, 18, o => repeat(3, i => noise(rnd(0.12, 0.25), 'highpass', 3200, 0.7, 0.04, i * 0.2, o))],   // Papier raschelt
+  ['arena', () => [rnd(-1, 1) > 0 ? 14 : -14, rnd(-42, -20)], 30, 3, 8, o => { const f = rnd(1500, 2300); repeat(2, i => tone(f, f, 0.05, 'sine', 0.035, i * 0.11, o)); repeat(6, i => noise(0.012, 'bandpass', 2400, 3, 0.07, 0.3 + i * 0.045, o)); }],   // Server
+  ['arena', () => world.boss?.alive ? [world.boss.x, world.boss.z] : null, 26, 0.06, 0.24, o => noise(rnd(0.015, 0.05), 'bandpass', rnd(900, 3200), 1.5, rnd(0.025, 0.08), 0, o)],   // das Feuer des Bosses knistert
+].map(([area, at, range, from, to, play]) => ({ area, at, range, from, to, play, next: rnd(from, to) * 0.6, n: 0 }));
+let air = null, airNow = '';
+function ambience(dt) {
+  if (!ac) return;
+  if (!air) {
+    const strand = (src, f) => { const g = ac.createGain(); g.gain.value = 0; if (f) { src.connect(f); f.connect(g); } else src.connect(g); g.connect(ac.destination); src.start(); return g.gain; };
+    const low = ac.createBiquadFilter(), mid = ac.createBiquadFilter(), hum = ac.createOscillator();
+    low.type = 'lowpass'; mid.type = 'bandpass'; mid.Q.value = 0.9; hum.type = 'triangle';
+    air = [low.frequency, strand(hiss(), low), mid.frequency, strand(hiss(), mid), hum.frequency, strand(hum)];
+  }
+  const on = !muted && mode !== 'menu', tone = AIR[world.area] || AIR.office;
+  if (airNow !== world.area + on) {
+    airNow = world.area + on;
+    air.forEach((p, i) => p.setTargetAtTime(i % 2 && !on ? 0 : tone[i], ac.currentTime, on ? 0.6 : 0.12));
+  }
+  if (!on) return;
+  for (const s of SPOTS) {
+    if (s.area !== world.area || world.room.name === 'test' || (s.next -= dt) > 0) continue;
+    s.next = rnd(s.from, s.to);
+    const at = s.at(), out = at && place(...at, s.range, 2.2);
+    if (out) s.play(out, s.n++);
   }
 }
 
@@ -441,7 +517,7 @@ function keyed(key, text) {
   return touch ? [text] : [k, text];
 }
 // Gespräch: eine Zeile nach der anderen
-let lines = [];
+let lines = [], speech = 0;   // speech: so lange bewegt sich noch der Mund
 function openTalk() {
   const t = talk(world);
   if (!t) return;
@@ -454,6 +530,7 @@ function openTalk() {
 function nextLine() {
   if (!lines.length) { setMode('play'); return; }
   $('line').textContent = lines.shift();
+  speech = 0.5 + $('line').textContent.length / 24;
   $('more').replaceChildren(...keyed('E', lines.length ? 'Weiter' : 'Alles klar'));
   tone(520, 560, 0.05, 'triangle', 0.04);
 }
@@ -499,7 +576,10 @@ $('back').onclick = () => setMode('play');
 function lock() { if (!touch) canvas.requestPointerLock?.()?.catch?.(() => {}); }
 document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && playing) openMenu(); });
 addEventListener('blur', () => { if (playing) openMenu(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden && playing) openMenu(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && playing) openMenu();
+  if (document.hidden) ac?.suspend(); else ac?.resume();   // sonst rauscht die Lüftung im Hintergrund weiter
+});
 
 // Pfeiltasten und Steuerkreuz wandern durch die Knöpfe des offenen Fensters
 function moveFocus(by) {
@@ -675,7 +755,11 @@ function draw(dt, mix, real) {
   if (show) { landing.position.set(at.x, gy + 0.02, at.z); landingRing.position.set(at.x, gy + 0.03, at.z); }
 
   for (const e of world.enemies) {
-    const v = syncView(e, () => makeEnemy(e.kind));
+    const v = syncView(e, () => {
+      const m = makeEnemy(e.kind);
+      m.userData.onStep = () => { const out = e.area === world.area && place(e.x, e.z, 12, 0.8); if (out) footstep(e, 0.8, out); };
+      return m;
+    });
     if (e.alive) {
       v.userData.update(e, P);
       if (e.hitT > 0) {   // zuckt vom Treffer weg und federt zurück, seine wirkliche Position bleibt
@@ -715,7 +799,8 @@ function draw(dt, mix, real) {
     if (it.kind === 'point' && v.position.distanceToSquared(camera.position) < 9) v.visible = false;   // nicht riesig vor der Linse
   }
   const news = newsFrom(world);
-  for (const n of world.room.npcs || []) syncView(n, () => makeNpc(n.id)).userData.update(n, P, now, news === n.id);
+  speech = Math.max(0, speech - real);
+  for (const n of world.room.npcs || []) syncView(n, () => makeNpc(n.id)).userData.update(n, P, now, real, news === n.id, n === facing && speech > 0);
   target.visible = false;
   for (const s of world.shots) {
     const v = syncView(s, makeCheck);
@@ -872,12 +957,13 @@ function frame(now) {
     prev = Math.hypot(world.P.x - before.x, world.P.y - before.y, world.P.z - before.z) > 1 ? { ...world.P } : before;
   }
   for (const e of world.events.splice(0)) {
-    sfx[e.type]?.();
+    sfx[e.type]?.(e);
     FX[e.type]?.(e);
     if (e.text && e.type !== 'area') popup(e, e.text, e.type === 'hurt' ? '#fca5a5' : e.type === 'empty' ? C.indigoL : null);
   }
   autosave();
   music();
+  ambience(dt);
   draw(flow, playing ? acc / STEP : 1, dt);
 }
 requestAnimationFrame(frame);
