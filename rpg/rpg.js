@@ -83,6 +83,18 @@ export function conversation(w, npc) {
 
 export const freshProgress = () => ({ xp: 0, skills: {}, stage: 0, kills: {} });
 export const saveOf = w => JSON.stringify({ v: 1, xp: w.xp, skills: Object.keys(w.skills), stage: w.stage, kills: w.kills });
+// Einstellungen: Vorgabe und erlaubter Bereich, 1 heißt 100 %
+const RANGE = { music: [0, 1], sound: [0, 1], speed: [0.3, 2], shake: [0, 1] };
+export const freshOptions = calm => ({ music: 1, sound: 1, speed: 1, shake: calm ? 0 : 1, flip: false, buzz: true, muted: false });
+export function readOptions(text, calm) {
+  const o = freshOptions(calm);
+  let s;
+  try { s = JSON.parse(text); } catch { return o; }
+  for (const k of Object.keys(o)) {
+    if (RANGE[k] ? Number.isFinite(s?.[k]) : typeof s?.[k] === 'boolean') o[k] = RANGE[k] ? Math.min(RANGE[k][1], Math.max(RANGE[k][0], s[k])) : s[k];
+  }
+  return o;
+}
 // Liest einen Spielstand. Kaputtes oder Unmögliches ergibt null oder wird auf gültige Werte begrenzt.
 export function readSave(text) {
   let s;

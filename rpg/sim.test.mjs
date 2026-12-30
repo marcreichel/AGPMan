@@ -1,7 +1,7 @@
 // node rpg/sim.test.mjs
 import assert from 'node:assert/strict';
 import { createWorld, enterRoom, learn, maxCap, maxLives, npcNear, raycast, step, STEP, T, talk } from './sim.js';
-import { freshProgress, levelOf, newsFrom, pointsOf, questDone, readSave, saveOf, SKILLS, tracker } from './rpg.js';
+import { freshOptions, freshProgress, levelOf, newsFrom, pointsOf, questDone, readOptions, readSave, saveOf, SKILLS, tracker } from './rpg.js';
 
 let seed;
 const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
@@ -288,6 +288,13 @@ const tests = {
     const cheat = readSave(JSON.stringify({ v: 1, xp: 300, stage: 1, skills: Object.keys(SKILLS).concat('__proto__'), kills: { bug: 99, boss: 4 } }));
     assert.equal(Object.keys(cheat.skills).length, 1); assert.deepEqual(cheat.kills, { bug: 5 });
     enterRoom(w, 'office', freshProgress()); assert.equal(w.xp, 0); assert.equal(maxLives(w) + maxCap(w), 103);
+  },
+  'Einstellungen: hin und zurück, Kaputtes ergibt die Vorgabe, Werte bleiben im Bereich'() {
+    const o = { music: 0.4, sound: 0, speed: 1.5, shake: 0.2, flip: true, buzz: false, muted: true };
+    assert.deepEqual(readOptions(JSON.stringify(o), false), o);
+    for (const bad of [null, '', '{', 'null', '7', '[]', '{"music":"laut","flip":1,"speed":null}']) assert.deepEqual(readOptions(bad, false), freshOptions(false), String(bad));
+    const wild = readOptions('{"music":9,"sound":-1,"speed":0,"fremd":1}', true);
+    assert.deepEqual(wild, { ...freshOptions(true), music: 1, sound: 0, speed: 0.3 }); assert.equal(wild.shake, 0);
   },
   'Sichtstrahl endet an der Wand'() {
     near(raycast(world().room.solids, { x: 0, y: 1, z: 10 }, { x: 0, y: 0, z: 1 }, 50), 10, 1e-9, 'Abstand');

@@ -3,7 +3,7 @@ import * as THREE from './vendor/three.module.js';
 import { C, canvasMat, FONT, makeCheck, makeEnemy, makeEnemyShot, makeHero, makeItem, makeNpc, mat, turn } from './models.js';
 import { furnish, makeDust, makeSky, MOODS } from './decor.js';
 import { createPost, makeEnvironment } from './post.js';
-import { freshProgress, LEVELS, levelOf, newsFrom, pointsOf, readSave, saveOf, SKILLS, tracker } from './rpg.js';
+import { freshProgress, LEVELS, levelOf, newsFrom, pointsOf, readOptions, readSave, saveOf, SKILLS, tracker } from './rpg.js';
 import { createWorld, enterRoom, groundBelow, learn, maxCap, maxLives, npcNear, raycast, step, STEP, T, talk } from './sim.js';
 
 await document.fonts.load('700 20px ' + FONT).catch(() => {});   // Schilder und Poster werden damit gezeichnet
@@ -30,7 +30,13 @@ window.agp = { world, T, start, look: (y, p = 0.32) => { yaw = y; pitch = p; } }
 // ---------------------------------------------------------------------------
 // Handy oder Tablet? Ändert sich, sobald jemand den Bildschirm berührt.
 let touch = matchMedia('(pointer: coarse)').matches;
-const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;   // dann ohne Wackeln und Schwenks
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;   // dann ohne Schwenk im Startbild, Wackeln steht auf 0
+const OPTIONS = 'agpman_rpg_options';
+let opts;
+try { opts = readOptions(localStorage.getItem(OPTIONS), calm); } catch { opts = readOptions(null, calm); }
+function keepOptions() {
+  try { localStorage.setItem(OPTIONS, JSON.stringify(opts)); } catch { /* gilt dann bis zum Neuladen */ }
+}
 document.body.classList.toggle('touch', touch);
 
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });   // geglättet wird in post.js
@@ -140,9 +146,10 @@ const target = flat(new THREE.RingGeometry(0.75, 0.88, 32), C.green, 0.9);
 // ---------------------------------------------------------------------------
 // Ton: Effekte und Musik aus agpman.js
 // ---------------------------------------------------------------------------
-let ac = null, muted = false;
+let ac = null, fxOut = null;   // fxOut: alles außer Musik
+const loud = v => v * v;       // Regler auf halb soll auch halb so laut klingen
 function tone(f0, f1, dur, type = 'square', vol = 0.06, delay = 0, out = null) {
-  if (!ac || muted) return;
+  if (!ac || opts.muted) return;
   const t = ac.currentTime + delay, o = ac.createOscillator(), g = ac.createGain();
   o.type = type;
   g.gain.value = 0;   // sonst rutscht der erste Augenblick in voller Lautstärke durch und knackt
@@ -151,7 +158,7 @@ function tone(f0, f1, dur, type = 'square', vol = 0.06, delay = 0, out = null) {
   g.gain.setValueAtTime(vol, t);
   g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   o.connect(g);
-  g.connect(out || ac.destination);
+  g.connect(out || fxOut);
   o.start(t);
   o.stop(t + dur + 0.02);
 }
@@ -168,22 +175,22 @@ function hiss() {
   return src;
 }
 function noise(dur, type, freq, q, vol, delay = 0, out = null) {
-  if (!ac || muted) return;
+  if (!ac || opts.muted) return;
   const t = ac.currentTime + delay, src = hiss(), f = ac.createBiquadFilter(), g = ac.createGain();
   f.type = type; f.frequency.value = freq; f.Q.value = q;
   g.gain.value = 0;
   g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  src.connect(f); f.connect(g); g.connect(out || ac.destination);
+  src.connect(f); f.connect(g); g.connect(out || fxOut);
   src.start(t, Math.random()); src.stop(t + dur + 0.02);
 }
 // Ausgang für etwas, das im Raum steht: leiser mit der Entfernung, links oder rechts je nach Blick. null: zu weit weg
 function place(x, z, range, vol = 1) {
   const dx = x - world.P.x, dz = z - world.P.z, k = 1 - Math.hypot(dx, dz) / range;
-  if (!ac || muted || k <= 0) return null;
+  if (!ac || opts.muted || k <= 0) return null;
   const g = ac.createGain(), p = ac.createStereoPanner();
   g.gain.value = k * vol;
   p.pan.value = clamp((dx * Math.cos(yaw) - dz * Math.sin(yaw)) / 5, -1, 1) * 0.7;
-  g.connect(p); p.connect(ac.destination);
+  g.connect(p); p.connect(fxOut);
   return g;
 }
 // Schritte klingen je nach Boden anders. k: Wucht
@@ -251,14 +258,14 @@ function pad(n, dur, vol, t) {
 }
 const hat = (t, vol) => noise(0.04, 'highpass', 7000, 1, vol, t - ac.currentTime, musicOut);
 function music() {
-  const want = !ac || muted || mode === 'menu' ? null : world.boss?.alive && world.boss.area === world.area ? 'boss' : SONGS[world.area] ? world.area : 'office';
+  const want = !ac || opts.muted || mode === 'menu' ? null : world.boss?.alive && world.boss.area === world.area ? 'boss' : SONGS[world.area] ? world.area : 'office';
   if (want !== song) {   // noch klingende Noten des alten Stücks sofort abschneiden
     song = want; mStep = 0;
     if (musicOut) { musicOut.disconnect(); musicOut = null; }
     if (ac) mNext = ac.currentTime + 0.05;
   }
   if (!song) return;
-  if (!musicOut) { musicOut = ac.createGain(); musicOut.gain.value = 2; musicOut.connect(ac.destination); }
+  if (!musicOut) { musicOut = ac.createGain(); musicOut.gain.value = 2 * loud(opts.music); musicOut.connect(ac.destination); }
   const S = SONGS[song], sp = 60 / S.bpm / 4;
   if (mNext < ac.currentTime) mNext = ac.currentTime + 0.02;   // nach Hängern nicht nachholen
   while (mNext < ac.currentTime + 0.12) {
@@ -306,12 +313,12 @@ let air = null, airNow = '';
 function ambience(dt) {
   if (!ac) return;
   if (!air) {
-    const strand = (src, f) => { const g = ac.createGain(); g.gain.value = 0; if (f) { src.connect(f); f.connect(g); } else src.connect(g); g.connect(ac.destination); src.start(); return g.gain; };
+    const strand = (src, f) => { const g = ac.createGain(); g.gain.value = 0; if (f) { src.connect(f); f.connect(g); } else src.connect(g); g.connect(fxOut); src.start(); return g.gain; };
     const low = ac.createBiquadFilter(), mid = ac.createBiquadFilter(), hum = ac.createOscillator();
     low.type = 'lowpass'; mid.type = 'bandpass'; mid.Q.value = 0.9; hum.type = 'triangle';
     air = [low.frequency, strand(hiss(), low), mid.frequency, strand(hiss(), mid), hum.frequency, strand(hum)];
   }
-  const on = !muted && mode !== 'menu', tone = AIR[world.area] || AIR.office;
+  const on = !opts.muted && mode !== 'menu', tone = AIR[world.area] || AIR.office;
   if (airNow !== world.area + on) {
     airNow = world.area + on;
     air.forEach((p, i) => p.setTargetAtTime(i % 2 && !on ? 0 : tone[i], ac.currentTime, on ? 0.6 : 0.12));
@@ -332,7 +339,8 @@ let shake = 0, punch = 0, frozen = 0, slowmo = 0, padUsed = false;
 // Ein Treffer hält die Zeit einen Augenblick an, ruckt die Kamera und lässt Gamepad oder Handy zittern
 function impact(stop, kick, buzz) {
   frozen = Math.max(frozen, stop);
-  if (!calm) { shake = Math.max(shake, kick); punch = Math.max(punch, kick * 5); }
+  shake = Math.max(shake, kick * opts.shake); punch = Math.max(punch, kick * 5 * opts.shake);
+  if (!opts.buzz) return;
   if (padUsed) [...navigator.getGamepads()].find(p => p?.connected)?.vibrationActuator?.playEffect?.('dual-rumble', { duration: buzz, strongMagnitude: Math.min(1, kick * 4), weakMagnitude: 0.5 })?.catch?.(() => {});
   else if (touch) navigator.vibrate?.(buzz);
 }
@@ -447,7 +455,7 @@ function updateFx(dt) {
 // ---------------------------------------------------------------------------
 // Eingabe
 // ---------------------------------------------------------------------------
-// mode: 'menu' (Start, Pause, Testat), 'play', 'talk' oder 'skills'. Nur in 'play' läuft die Zeit.
+// mode: 'menu' (Start, Pause, Testat), 'options', 'play', 'talk' oder 'skills'. Nur in 'play' läuft die Zeit.
 let mode = 'menu', playing = false, started = false, yaw = 0, pitch = 0.32;
 const keys = new Set();
 const inp = { x: 0, z: 0, jump: false, jumpPressed: false, shootPressed: false };
@@ -459,8 +467,8 @@ function setMode(next) {
   keys.clear();
   releaseTouch();
   inp.jumpPressed = inp.shootPressed = false;
-  for (const id of ['menu', 'talk', 'skills']) $(id).hidden = id !== next;
-  document.body.classList.remove('menu', 'play', 'talk', 'skills');
+  for (const id of ['menu', 'options', 'talk', 'skills']) $(id).hidden = id !== next;
+  document.body.classList.remove('menu', 'options', 'play', 'talk', 'skills');
   document.body.classList.add(next);
   document.body.classList.toggle('paused', started);
   if (playing) {
@@ -471,7 +479,12 @@ function setMode(next) {
   } else if (next !== 'talk') document.exitPointerLock?.();   // gibt es auf dem iPhone nicht
 }
 function sound() {
-  ac ??= new AudioContext();
+  if (!ac) {
+    ac = new AudioContext();
+    fxOut = ac.createGain();
+    fxOut.gain.value = loud(opts.sound);
+    fxOut.connect(ac.destination);
+  }
   ac.resume();
 }
 
@@ -497,9 +510,36 @@ function start(room, fresh = null) {
   setMode('play');
 }
 function toggleSound() {
-  muted = !muted;
-  $('snd').textContent = muted ? 'Ton: aus' : 'Ton: an';
+  opts.muted = !opts.muted;
+  applyOptions();
 }
+// Einstellungen gelten sofort, Musik und Geräusche sind im Fenster schon zu hören
+function applyOptions() {
+  if (ac) fxOut.gain.value = loud(opts.sound);
+  if (musicOut) musicOut.gain.value = 2 * loud(opts.music);
+  $('snd').textContent = opts.muted ? 'Ton: aus' : 'Ton: an';
+  for (const el of $('options').querySelectorAll('input')) {
+    const v = opts[el.name];
+    if (el.type === 'checkbox') { el.checked = v; continue; }
+    el.value = Math.round(v * 100);
+    const text = el.name === 'speed' || v ? el.value + ' %' : 'aus';
+    el.nextElementSibling.textContent = text;
+    el.setAttribute('aria-valuetext', text);
+    el.style.setProperty('--v', (el.value - el.min) / (el.max - el.min));
+  }
+  keepOptions();
+}
+$('options').addEventListener('input', e => {
+  const el = e.target;
+  opts[el.name] = el.type === 'checkbox' ? el.checked : el.value / 100;
+  if (el.name === 'music' || el.name === 'sound') opts.muted = false;   // wer am Regler zieht, will etwas hören
+  applyOptions();
+  if (el.name === 'buzz' && el.checked) impact(0, 0.1, 120);
+});
+$('options').addEventListener('change', e => { if (e.target.name === 'sound') sfx.point(); });
+$('opt').onclick = () => { sound(); setMode('options'); $('options').querySelector('input').focus(); };
+function closeOptions() { setMode('menu'); $('opt').focus(); }
+$('done').onclick = closeOptions;
 $('snd').onclick = toggleSound;
 $('go').onclick = () => { sound(); setMode('play'); };
 $('new').onclick = () => {
@@ -583,12 +623,13 @@ document.addEventListener('visibilitychange', () => {
 
 // Pfeiltasten und Steuerkreuz wandern durch die Knöpfe des offenen Fensters
 function moveFocus(by) {
-  const all = [...$(mode).querySelectorAll('button')].filter(b => !b.hidden);
+  const all = [...$(mode).querySelectorAll('button, input')].filter(b => !b.hidden);
   if (all.length) all[(all.indexOf(document.activeElement) + by + all.length) % all.length].focus();
 }
-// Pausetaste: aus dem Spiel ins Menü, aus jedem Fenster zurück ins Spiel
+// Pausetaste: aus dem Spiel ins Menü, aus jedem Fenster zurück ins Spiel, aus den Einstellungen ins Menü
 function togglePause() {
-  if (playing) openMenu(); else if (started && mode !== 'talk') setMode('play');
+  if (mode === 'options') closeOptions();
+  else if (playing) openMenu(); else if (started && mode !== 'talk') setMode('play');
 }
 
 addEventListener('keydown', e => {
@@ -599,7 +640,7 @@ addEventListener('keydown', e => {
     return;
   }
   if (e.code === 'KeyM' && !e.repeat) toggleSound();
-  if ((e.code === 'KeyP' || (e.code === 'Escape' && (playing || mode === 'skills'))) && !e.repeat) { togglePause(); return; }
+  if ((e.code === 'KeyP' || (e.code === 'Escape' && (playing || mode === 'skills' || mode === 'options'))) && !e.repeat) { togglePause(); return; }
   if (!playing) {
     const by = { ArrowDown: 1, ArrowUp: -1 }[e.code];
     if (by) { moveFocus(by); e.preventDefault(); }
@@ -624,7 +665,7 @@ addEventListener('mousemove', e => {
   if (Math.abs(e.movementX) > 300 || Math.abs(e.movementY) > 300) return;   // Browser melden beim Sperren der Maus manchmal Sprünge
   if (playing && (document.pointerLockElement || e.buttons & 2)) look(e.movementX * 0.0026, e.movementY * 0.0022);
 });
-function look(dx, dy) { yaw -= dx; pitch = clamp(pitch + dy, -0.35, 1.25); }
+function look(dx, dy) { yaw -= dx * opts.speed; pitch = clamp(pitch + dy * opts.speed * (opts.flip ? -1 : 1), -0.35, 1.25); }
 
 // Touch: linke Seite Stick, wo der Daumen aufsetzt, rechte Seite dreht die Kamera, dazu Knöpfe
 let stick = null, lookAt = null, jumpHeld = false, lastTouch = -1e9;
@@ -694,13 +735,16 @@ function readInput(dt) {
     const dead = v => Math.abs(v) < 0.15 ? 0 : v;
     if (pad.buttons.some(b => b.pressed)) padUsed = true;
     const pressed = b => { const now = pad.buttons[b].pressed, hit = now && !padWas[b]; padWas[b] = now; return hit; };
-    const [a, back, x, y, select, menu, up, down] = [0, 1, 2, 3, 8, 9, 12, 13].map(pressed);
+    const [a, back, x, y, select, menu, up, down, left, right] = [0, 1, 2, 3, 8, 9, 12, 13, 14, 15].map(pressed);
     if (menu) { togglePause(); return; }
     if (mode === 'talk') { if (a || y) nextLine(); }
     else if (!playing) {
       if (up || down) moveFocus(down ? 1 : -1);
-      if (a) document.activeElement?.click?.();
-      if (back && started) setMode('play');
+      const el = document.activeElement;
+      if (el?.type === 'range') {
+        if (left || right) { if (right) el.stepUp(); else el.stepDown(); for (const type of ['input', 'change']) el.dispatchEvent(new Event(type, { bubbles: true })); }
+      } else if (a) el?.click?.();
+      if (back && (started || mode === 'options')) togglePause();
     } else if (y) openTalk();
     else if (select) openSkills();
     else {
@@ -818,7 +862,7 @@ function draw(dt, mix, real) {
   const soft = 1 - Math.exp(-dt * 7);
   focus.set(at.x, focus.y + (at.y + 1.5 - focus.y) * soft, at.z);
   // Im Startbild und im Gespräch übernimmt die Regie: scene mischt von der Spielkamera dorthin
-  const other = mode === 'talk' ? npcNear(world) : null, title = mode === 'menu' && !started;
+  const other = mode === 'talk' ? npcNear(world) : null, title = !started && (mode === 'menu' || mode === 'options');
   if (other) {
     const mx = (at.x + other.x) / 2, mz = (at.z + other.z) / 2, side = Math.atan2(other.x - at.x, other.z - at.z) + Math.PI / 2;
     const turned = Math.cos(yaw - side) < 0 ? side + Math.PI : side;       // von der Seite, auf der die Kamera schon steht
@@ -968,5 +1012,6 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 $('go').disabled = false;
+applyOptions();
 openMenu('AGPMan');
 $('title').insertAdjacentHTML('beforeend', '<sup>RPG</sup>');
