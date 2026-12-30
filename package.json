@@ -1,0 +1,8 @@
+{
+  "name": "agpman",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node rpg/serve.mjs"
+  }
+}

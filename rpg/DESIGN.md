@@ -240,6 +240,7 @@ Ein Büro bei Abendlicht, Figuren wie aus lackiertem Vinyl. Keine schwarzen Umri
 - `sim.test.mjs`: Tests dazu.
 - `models.js`: AGPMan, Gegner und Haken als 3D-Modelle.
 - `main.js`: Darstellung, Kamera, Eingabe, Menüs, Ton und Musik.
+- `serve.mjs`: kleiner Webserver zum Ausprobieren.
 - `vendor/`: Three.js, unverändert aus dem npm-Paket.
 - `fonts/`: Bricolage Grotesque, Lizenz OFL.
 
@@ -248,11 +249,13 @@ Ein Büro bei Abendlicht, Figuren wie aus lackiertem Vinyl. Keine schwarzen Umri
 Testraum und Boss-Arena ohne Quests öffnet `agp.start('test')` oder `agp.start('boss')` in der
 Browser-Konsole. Dort wird nichts gespeichert, Neuladen führt zurück zum Spielstand.
 
-Vom Hauptordner des Repos aus, danach <http://localhost:8000/rpg/> öffnen. Ein Doppelklick auf
-die Datei reicht hier nicht, weil Browser JavaScript-Module nur von einem Webserver laden.
+Vom Hauptordner des Repos aus, danach <http://localhost:8000/rpg/> öffnen. Braucht Node ab Version 20.11,
+sonst nichts. Ein Doppelklick auf die Datei reicht hier nicht, weil Browser JavaScript-Module nur von einem
+Webserver laden. Ein anderer Port geht mit `pnpm start 8001`, ohne pnpm
+geht `node rpg/serve.mjs`.
 
 ```sh
-python3 -m http.server
+pnpm start
 ```
 
 Zum Ausprobieren auf dem Handy müssen beide Geräte im selben WLAN sein. Die Adresse des Macs zeigt
