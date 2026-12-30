@@ -1,6 +1,6 @@
 // Fortschritt: Level, Skills, Quests, Gespräche, Spielstand. Reine Daten und Rechnungen, keine Grafik.
 
-export const LEVELS = [0, 300, 700, 1200, 1800, 2500];   // XP ab Level 1 bis 6
+export const LEVELS = [0, 300, 700, 1200, 1800, 2500, 4500, 6500, 9000];   // XP ab Level 1 bis 9
 export const levelOf = xp => LEVELS.filter(x => xp >= x).length;
 export const SKILLS = {
   shield: { name: 'Schutzschild', text: 'Ein Schild mehr' },
@@ -8,31 +8,60 @@ export const SKILLS = {
   espresso: { name: 'Espresso', text: 'Kapazität lädt doppelt so schnell' },
   triple: { name: 'Dreifach-Haken', text: 'Ein Wurf trifft bis zu drei Gegner' },
   stomp: { name: 'Schwerer Tritt', text: 'Draufspringen macht doppelten Schaden' },
+  double: { name: 'Doppelsprung', text: 'In der Luft noch einmal springen' },
+  reflect: { name: 'Rücksendung', text: 'Abgefangene Geschosse treffen den Absender' },
+  magnet: { name: 'Magnet', text: 'Punkte und Kaffee fliegen dir zu' },
 };
 export const pointsOf = w => levelOf(w.xp) - 1 - Object.keys(w.skills).length;
 
-// Handlung: 0 Start, 1 Quest 1, 2 Quest 1 abgegeben, 3 Quest 2, 4 Boss, 5 Testat
-export const LAST_STAGE = 5;
+// Handlung: 0 Start, 1 Quest 1, 2 Quest 1 abgegeben, 3 Quest 2, 4 Major Incident, 5 Testat, 6 Quest 3, 7 Zero-Day, 8 Ende
+export const LAST_STAGE = 8;
 export const QUESTS = {
   1: { title: 'Bugfix-Freitag', npc: 'kim', goal: { bug: 5, vuln: 3 }, xp: 300 },
   3: { title: 'Offene Punkte', npc: 'toni', goal: { checklist: 3, finding: 2 }, xp: 300 },
+  6: { title: 'Neustart', npc: 'mika', goal: { switch: 4, phish: 4 }, xp: 400 },
 };
-const GOALS = { bug: 'Software-Bugs behoben', vuln: 'Schwachstellen gepatcht', checklist: 'Checklisten abgehakt', finding: 'Feststellungen behoben' };
-export const NPCS = { kim: { name: 'Kim', role: 'Entwicklung' }, toni: { name: 'Toni', role: 'Interne Revision' } };
+const GOALS = {
+  bug: 'Software-Bugs behoben', vuln: 'Schwachstellen gepatcht', checklist: 'Checklisten abgehakt', finding: 'Feststellungen behoben',
+  switch: 'Server neu gestartet', phish: 'Phishing-Mails aussortiert',
+};
+export const NPCS = { kim: { name: 'Kim', role: 'Entwicklung' }, toni: { name: 'Toni', role: 'Interne Revision' }, mika: { name: 'Mika', role: 'IT-Sicherheit' } };
+
+// Nebenquests, eine je Person, ab dem Handlungsstand from. w.side[id] zählt: fehlt = nicht angenommen, goal = erledigt, goal + 1 = abgegeben
+export const SIDE = {
+  chain: { npc: 'kim', from: 2, title: 'Zwei auf einen Streich', goal: 3, unit: 'Doppeltreffer', xp: 300,
+    ask: ['Kleine Wette: Schaffst du zwei Gegner in einem Sprung, ohne dazwischen zu landen? Dreimal, dann glaube ich es.',
+      'Halt beim Treffer die Sprungtaste gedrückt, dann federst du höher ab.'],
+    open: 'Und die Wette? Zwei Gegner, ein Sprung, dreimal.',
+    done: ['Dreimal, ich habe mitgezählt. Der nächste Kaffee geht auf mich.'] },
+  file: { npc: 'toni', from: 3, title: 'Verlorene Akten', goal: 6, unit: 'Akten gefunden', xp: 300,
+    ask: ['Noch etwas, ganz inoffiziell: Bei der Inventur fehlten 6 rote Akten. Zwei liegen im Großraumbüro, drei im Archiv und eine hier in der Lobby.',
+      'Alle liegen oben auf Möbeln. Frag nicht, wie sie da hingekommen sind.'],
+    open: 'Die roten Akten fehlen übrigens immer noch.',
+    done: ['Alle 6, und keine einzige Rückfrage. So jemanden könnten wir in der Revision gebrauchen.'] },
+  catch: { npc: 'mika', from: 3, title: 'Annahme verweigert', goal: 5, unit: 'Geschosse abgefangen', xp: 300,
+    ask: ['Wusstest du, dass du Mängelzettel mit dem Haken aus der Luft holen kannst? Fang 5 Stück ab. Exploits zählen auch.'],
+    open: 'Denk an die Geschosse: mit dem Haken abfangen, nicht mit dem Gesicht.',
+    done: ['Fünf abgefangen, null angekommen. Das ist die beste Firewall, die wir je hatten.'] },
+};
+const sideOpen = (w, id) => w.side[id] >= 0 && w.side[id] <= SIDE[id].goal;
 
 export function questDone(w) {
   const q = QUESTS[w.stage];
   return !!q && Object.entries(q.goal).every(([k, n]) => (w.kills[k] || 0) >= n);
 }
-// Zählt einen besiegten Gegner, falls die laufende Quest ihn braucht
+// Zählt einen besiegten Gegner oder gestarteten Server, falls die laufende Quest ihn braucht
 export function countKill(w, kind) {
   const need = QUESTS[w.stage]?.goal[kind];
   if (!need || (w.kills[kind] || 0) >= need) return false;
   w.kills[kind] = (w.kills[kind] || 0) + 1;
   return true;
 }
-// Wer hat etwas Neues zu sagen?
-export const newsFrom = w => w.stage === 0 || (w.stage === 1 && questDone(w)) ? 'kim' : w.stage === 2 || (w.stage === 3 && questDone(w)) ? 'toni' : null;
+export function countSide(w, id) {
+  if (!(w.side[id] < SIDE[id].goal)) return false;
+  w.side[id]++;
+  return true;
+}
 
 // Titel und Zeilen für die Anzeige am Rand
 export function tracker(w) {
@@ -43,9 +72,15 @@ export function tracker(w) {
     0: { title: 'Erster Arbeitstag', lines: ['Sprich mit Kim in der Lobby'] },
     2: { title: 'Die Revision ruft', lines: ['Sprich mit Toni in der Lobby'] },
     4: { title: 'Alle Systeme brennen', lines: ['Besiege den Major Incident in der Arena'] },
-    5: { title: 'Testat erteilt', lines: ['Keine offenen Feststellungen'] },
+    5: { title: 'Testat erteilt', lines: ['Mika wartet an der Kaffeebar in der Lobby'] },
+    7: { title: 'Zero-Day', lines: ['Besiege ihn im Quellcode, hinten im Rechenzentrum'] },
+    8: { title: 'Alles gepatcht', lines: ['Keine offenen Feststellungen'] },
   }[w.stage];
 }
+export const sideTrackers = w => Object.keys(SIDE).filter(id => sideOpen(w, id)).map(id => {
+  const q = SIDE[id];
+  return { title: q.title, lines: [w.side[id] < q.goal ? `${w.side[id]}/${q.goal} ${q.unit}` : 'Erledigt! Zurück zu ' + NPCS[q.npc].name] };
+});
 
 // Gespräche je Handlungsstand. next = Stand danach, done = Text bei erfüllter Quest
 const TALK = {
@@ -59,6 +94,9 @@ const TALK = {
     { lines: ['Im Archiv war ich zuletzt 2019. Viel Glück.'] },
     { lines: ['Das Monitoring ist komplett rot. Das kommt aus der Arena.'] },
     { lines: ['Ein Testat! Das hänge ich neben die Kaffeemaschine.'] },
+    { lines: ['Vom Rechenzentrum kenne ich nur die Stromrechnung.'] },
+    { lines: ['Der Zero-Day sitzt in meinem Code? Das war bestimmt schon vorher so.'] },
+    { lines: ['Der Quellcode ist sauber. Mindestens bis Freitag.'] },
   ],
   toni: [
     { lines: ['Erst zu Kim, bitte. Alles in der richtigen Reihenfolge.'] },
@@ -72,17 +110,47 @@ const TALK = {
         'Besiege ihn, dann bekommst du dein Testat. Geradeaus durch die Tür.'] },
     { lines: ['Der Incident brennt noch. Geradeaus durch die Tür.'] },
     { lines: ['Testat erteilt, keine Feststellungen. Das schreibe ich mir in den Kalender.'] },
+    { lines: ['Vier Server ausgefallen, und niemand hat ein Ticket geschrieben.'] },
+    { lines: ['Ein Zero-Day. Dafür habe ich noch nicht einmal ein Formular.'] },
+    { lines: ['Keine offenen Punkte. Was mache ich jetzt mit dem Rest des Tages?'] },
+  ],
+  mika: [
+    { lines: ['Hi, ich bin Mika aus der IT-Sicherheit. Sprich erst mit Kim, da ist es gerade dringender.'] },
+    { lines: ['Schwachstellen fliegen auf und ab. Warte, bis sie tief sind, und spring dann drauf.'] },
+    { lines: ['Toni hat schon zweimal nach dir gefragt.'] },
+    { lines: ['Die Feststellungen heben den Arm, bevor sie werfen. Dann hast du kurz Zeit.'] },
+    { lines: ['Nach einem Tritt glüht der Major Incident. Spring dann nicht gleich noch mal drauf.'] },
+    { next: 6, lines: ['Glückwunsch zum Testat. Leider war der Major Incident nur die Ablenkung.',
+      'Im Rechenzentrum sind 4 Server ausgefallen, und in den Gängen fliegen Phishing-Mails. Starte die Server neu und sortiere 4 Mails aus.',
+      'Eine Mail zittert, bevor sie sich auf dich stürzt. Geh dann einen Schritt zur Seite.',
+      'Die Tür zur Brücke ist offen, zwischen den beiden Fenstern.'] },
+    { lines: ['Solange nicht alle 4 Server laufen und die Mails weg sind, sehe ich nicht, was da drin passiert.'],
+      next: 7, done: ['Alles wieder grün. Und jetzt sehe ich auch, wer das war: Im Quellcode sitzt ein Zero-Day.',
+        'Er wechselt ständig den Platz. Ein Kreis am Boden zeigt, wo er auftaucht. Ab halber Energie schickt er Kopien vor, aber nur das Original schießt.',
+        'Die Tür ist ganz hinten im Rechenzentrum. Patch ihn.'] },
+    { lines: ['Der Zero-Day sitzt noch im Quellcode, ganz hinten durch das Rechenzentrum.'] },
+    { lines: ['Gepatcht, bevor es jemand gemerkt hat. Ich schreibe trotzdem einen Bericht.'] },
   ],
 };
-// Text eines Gesprächs und, falls es die Handlung weiterbringt, der neue Stand
+// Bringt dieses Gespräch die Handlung weiter?
+const moves = (w, npc) => { const t = TALK[npc][w.stage]; return t.next !== undefined && (!t.done || questDone(w)); };
+const sideOf = npc => Object.keys(SIDE).find(id => SIDE[id].npc === npc);
+// Wer hat etwas Neues zu sagen? Handlung, neue Nebenquest oder Belohnung
+export function hasNews(w, npc) {
+  const id = sideOf(npc), n = w.side[id];
+  return moves(w, npc) || (n === undefined ? w.stage >= SIDE[id].from : n === SIDE[id].goal);
+}
+// Text eines Gesprächs. next: neuer Handlungsstand, ask: nimmt diese Nebenquest an, pay: gibt sie ab
 export function conversation(w, npc) {
-  const t = TALK[npc][w.stage];
-  if (t.done) return questDone(w) ? { lines: t.done, next: t.next } : { lines: t.lines };
-  return { lines: t.lines, next: t.next };
+  const t = TALK[npc][w.stage], id = sideOf(npc), q = SIDE[id], n = w.side[id];
+  if (moves(w, npc)) return { lines: t.done || t.lines, next: t.next };
+  if (n === q.goal) return { lines: q.done, pay: id };
+  if (n === undefined && w.stage >= q.from) return { lines: q.ask, ask: id };
+  return { lines: n < q.goal ? [...t.lines, q.open] : t.lines };
 }
 
-export const freshProgress = () => ({ xp: 0, skills: {}, stage: 0, kills: {} });
-export const saveOf = w => JSON.stringify({ v: 1, xp: w.xp, skills: Object.keys(w.skills), stage: w.stage, kills: w.kills });
+export const freshProgress = () => ({ xp: 0, skills: {}, stage: 0, kills: {}, side: {} });
+export const saveOf = w => JSON.stringify({ v: 1, xp: w.xp, skills: Object.keys(w.skills), stage: w.stage, kills: w.kills, side: w.side });
 // Einstellungen: Vorgabe und erlaubter Bereich, 1 heißt 100 %
 const RANGE = { music: [0, 1], sound: [0, 1], speed: [0.3, 2], shake: [0, 1] };
 export const freshOptions = calm => ({ music: 1, sound: 1, speed: 1, shake: calm ? 0 : 1, flip: false, buzz: true, muted: false });
@@ -105,5 +173,7 @@ export function readSave(text) {
   for (const [k, n] of Object.entries(QUESTS[s.stage]?.goal || {})) {
     if (Number.isInteger(s.kills?.[k])) kills[k] = Math.min(n, Math.max(0, s.kills[k]));
   }
-  return { xp: s.xp, skills: Object.fromEntries(ids.map(id => [id, true])), stage: s.stage, kills };
+  const side = {};
+  for (const id in SIDE) if (Number.isInteger(s.side?.[id]) && s.stage >= SIDE[id].from) side[id] = Math.min(SIDE[id].goal + 1, Math.max(0, s.side[id]));
+  return { xp: s.xp, skills: Object.fromEntries(ids.map(id => [id, true])), stage: s.stage, kills, side };
 }

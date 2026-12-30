@@ -1,7 +1,7 @@
 // node rpg/sim.test.mjs
 import assert from 'node:assert/strict';
 import { createWorld, enterRoom, learn, maxCap, maxLives, npcNear, raycast, step, STEP, T, talk } from './sim.js';
-import { freshOptions, freshProgress, levelOf, newsFrom, pointsOf, questDone, readOptions, readSave, saveOf, SKILLS, tracker } from './rpg.js';
+import { freshOptions, freshProgress, hasNews, levelOf, pointsOf, questDone, readOptions, readSave, saveOf, SIDE, sideTrackers, SKILLS, tracker } from './rpg.js';
 
 let seed;
 const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
@@ -183,7 +183,7 @@ const tests = {
   },
   'Level und Skills: Punkte, Wirkung, nichts doppelt'() {
     const w = world();
-    assert.deepEqual([0, 299, 300, 2499, 2500, 9999].map(levelOf), [1, 1, 2, 5, 6, 6]);
+    assert.deepEqual([0, 299, 300, 2499, 2500, 9999].map(levelOf), [1, 1, 2, 5, 6, 9]);
     assert.ok(!learn(w, 'shield'), 'ohne Punkt');
     w.xp = 2500; assert.equal(pointsOf(w), 5);
     assert.ok(!learn(w, 'toString')); assert.ok(learn(w, 'shield')); assert.ok(!learn(w, 'shield'));
@@ -211,16 +211,18 @@ const tests = {
     assert.equal(levelOf(w.xp), 2); assert.equal(w.P.lives, 3); assert.ok(w.events.some(e => e.type === 'levelup'));
   },
   'Büro: Gegner und Kaffee stehen frei, in einem Bereich und auf festem Boden'() {
-    const w = createWorld(rnd, 'office', { ...freshProgress(), stage: 5 });
+    const w = createWorld(rnd, 'office', { ...freshProgress(), stage: 8 });
     assert.equal(w.enemies.length, w.room.enemies.length);
     const inside = (o, r, h) => w.room.solids.find(s => o.x + r > s.x0 && o.x - r < s.x1 && o.z + r > s.z0 && o.z - r < s.z1 && o.y + h > s.y0 && o.y < s.y1);
     const stands = (x, y, z) => w.room.solids.some(s => x >= s.x0 && x <= s.x1 && z >= s.z0 && z <= s.z1 && Math.abs(s.y1 - y) < 1e-9);
     for (const e of w.enemies) {
       assert.ok(e.area, e.kind + ' ohne Bereich'); assert.ok(!inside(e, e.r, e.h), `${e.kind} steckt fest bei ${e.x}/${e.z}`);
-      if (e.kind !== 'vuln') assert.ok(stands(e.x, e.y, e.z), e.kind + ' ohne Boden');
+      if (!['vuln', 'phish'].includes(e.kind)) assert.ok(stands(e.x, e.y, e.z), e.kind + ' ohne Boden');
     }
-    for (const [x, y, z] of [...w.room.coffee, ...w.room.backups]) assert.ok(stands(x, y, z), `Kaffee oder Backup schwebt bei ${x}/${z}`);
+    for (const [x, y, z] of [...w.room.coffee, ...w.room.backups, ...w.room.files, ...w.room.switches]) assert.ok(stands(x, y, z), `Kaffee, Backup, Akte oder Schalter schwebt bei ${x}/${z}`);
     for (const it of w.items) assert.ok(!inside(it, 0.3, 0.8), `${it.kind} steckt fest bei ${it.x}/${it.y}/${it.z}`);
+    assert.equal(w.room.files.length, SIDE.file.goal);
+    for (const [x, z, y] of w.room.spots) if (!y) for (const [a, b] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) assert.ok(stands(x + a, 0, z + b), `Platz ${x}/${z} ohne Boden`);
     const top = Math.max(...w.room.points.map(p => p[1])); assert.ok(top <= 5);
   },
   'Compliance-Punkte zählen einmal, Backups nur bei fehlendem Schild'() {
@@ -231,13 +233,13 @@ const tests = {
     place(w, x, z, y); step(w, input()); assert.equal(left(), w.room.backups.length);
     w.P.lives = 1; step(w, input()); assert.equal(w.P.lives, 2);
     w.P.lives = 1; w.P.y = -9; step(w, input());              // Niederlage: Punkt bleibt weg, Backup ist wieder da
-    assert.equal(left(), w.room.backups.length); assert.ok(!w.items.some(it => it.kind === 'point' && it.x === 0));
+    assert.equal(left(), w.room.backups.length); assert.ok(!w.items.some(it => it.kind === 'point' && it.x === 0 && it.z === 1));
   },
   'Türen: anfangs zu, später führen alle Wege in ihren Bereich'() {
-    for (const [dir, area] of [[{ x: -1 }, 'office'], [{ x: 1 }, 'archive'], [{ z: -1 }, 'arena']]) {
-      for (const [stage, want] of [[0, 'lobby'], [5, area]]) {
+    for (const [dir, area] of [[{ x: -1 }, 'office'], [{ x: 1 }, 'archive'], [{ z: -1 }, 'arena'], [{ z: 1 }, 'server']]) {
+      for (const [stage, want] of [[0, 'lobby'], [area === 'server' ? 6 : 5, area]]) {
         const w = createWorld(rnd, 'office', { ...freshProgress(), stage });
-        place(w, 0, 0); run(w, input(dir), area === 'arena' ? 2.6 : 1.5, () => { w.P.inv = 1; });
+        place(w, 0, 0); run(w, input(dir), area === 'arena' || area === 'server' ? 3.4 : 1.5, () => { w.P.inv = 1; });
         assert.equal(w.area, want, `Stand ${stage}`);
       }
     }
@@ -249,27 +251,90 @@ const tests = {
     run(w, input(), 20, () => { for (const e of w.enemies) if (e.area === 'archive') assert.ok(e.x >= 10); });
     assert.equal(w.P.lives, 3); assert.equal(w.boss.hp, T.bossHp);
   },
-  'Geschichte komplett: Quests, Türen, Boss, Testat, Level 6 vor dem Boss'() {
+  'Geschichte komplett: beide Kapitel, Türen, Bosse, Level'() {
     const w = createWorld(rnd, 'office');
     const meet = id => { const n = w.room.npcs.find(o => o.id === id); place(w, n.x, n.z + 1.4); w.P.onGround = true; assert.equal(npcNear(w)?.id, id); return talk(w); };
+    const news = () => ['kim', 'toni', 'mika'].filter(id => hasNews(w, id)).join();
     // Haken aus nächster Nähe, bis der Gegner weg ist
     const beat = (kind, n) => {
       for (let i = 0; i < n; i++) {
         const e = w.enemies.find(o => o.kind === kind && o.alive);
-        while (e.alive) { w.shots.push({ x: e.x, y: e.y + 0.3, z: e.z, r: 0.24, h: 0.48, vx: 0, vy: 0, vz: 0, life: 1, t: 0 }); step(w, input()); }
+        for (let n = 0; e.alive; n++) { assert.ok(n < 9999, kind + ' nicht zu treffen'); w.shots.push({ x: e.x, y: e.y + 0.3, z: e.z, r: 0.24, h: 0.48, vx: 0, vy: 0, vz: 0, life: 1, t: 0 }); step(w, input()); }
       }
     };
-    assert.equal(newsFrom(w), 'kim'); meet('toni'); assert.equal(w.stage, 0);
+    assert.equal(news(), 'kim'); meet('toni'); meet('mika'); assert.equal(w.stage, 0);
     assert.equal(meet('kim').name, 'Kim'); assert.equal(w.stage, 1);
     meet('kim'); assert.equal(w.stage, 1, 'Quest noch offen');
     beat('bug', 5); beat('vuln', 2); assert.ok(!questDone(w)); beat('vuln', 1); assert.ok(questDone(w));
     assert.match(tracker(w).lines[0], /Kim/);
-    meet('kim'); assert.equal(w.stage, 2); assert.equal(newsFrom(w), 'toni');
+    meet('kim'); assert.equal(w.stage, 2); assert.equal(news(), 'kim,toni');
     meet('toni'); beat('checklist', 3); beat('finding', 2); meet('toni');
     assert.equal(w.stage, 4); assert.equal(levelOf(w.xp), 6);
     beat('boss', 1); assert.equal(w.stage, 4);
     place(w, 0, -31); run(w, input(), 2); assert.equal(w.stage, 5); assert.ok(w.done);
-    place(w, 0, 0); run(w, input(), 0.1); meet('toni'); assert.ok(tracker(w).title);
+    // Kapitel zwei
+    place(w, 0, 0); run(w, input(), 0.1); assert.ok(hasNews(w, 'mika'));
+    meet('mika'); assert.equal(w.stage, 6);
+    beat('phish', 4); assert.ok(!questDone(w));
+    for (const [x, y, z] of w.room.switches) { place(w, x, z, y); w.P.inv = 9; run(w, input(), 0.05); }
+    assert.ok(questDone(w)); assert.equal(w.kills.switch, 4);
+    place(w, 0, 0); step(w, input()); meet('mika'); assert.equal(w.stage, 7); assert.ok(!w.room.solids.some(s => s.kind === 'door'));
+    assert.equal(w.P.lives, 3); beat('zeroday', 1); assert.equal(w.stage, 7);
+    place(w, 0, 80); run(w, input(), 2); assert.equal(w.stage, 8); assert.ok(levelOf(w.xp) >= 8);
+    // Revanche gegen den ersten Boss dreht nichts zurück
+    place(w, 0, 0); run(w, input(), 0.1); beat('boss', 1); place(w, 0, -31); run(w, input(), 2); assert.equal(w.stage, 8);
+    for (const id of ['kim', 'toni', 'mika']) { place(w, 0, 0); run(w, input(), 0.1); assert.ok(meet(id).lines.length); }
+  },
+  'Nebenquests: annehmen, zählen, abgeben, nur einmal Belohnung'() {
+    const w = createWorld(rnd, 'office', { ...freshProgress(), stage: 4 });
+    const meet = id => { const n = w.room.npcs.find(o => o.id === id); place(w, n.x, n.z + 1.4); w.P.onGround = true; return talk(w); };
+    const files = () => w.items.filter(it => it.kind === 'file').length;
+    assert.equal(files(), 0); assert.ok(hasNews(w, 'toni')); meet('toni'); assert.equal(w.side.file, 0); assert.equal(files(), 6); assert.ok(!hasNews(w, 'toni'));
+    w.room.files.slice(0, 5).forEach(([x, y, z]) => { place(w, x, z, y); w.P.inv = 9; run(w, input(), 0.02); });
+    assert.equal(w.side.file, 5); assert.equal(sideTrackers(w)[0].lines[0], '5/6 Akten gefunden');
+    w.P.lives = 1; w.P.inv = 0; w.P.y = -9; step(w, input()); assert.equal(files(), 1, 'Niederlage: Gefundenes bleibt gefunden');
+    const again = createWorld(rnd, 'office', readSave(saveOf(w))); assert.equal(again.items.filter(it => it.kind === 'file').length, 1, 'nach dem Laden auch');
+    const [x, y, z] = w.room.files[5]; place(w, x, z, y); w.P.inv = 9; run(w, input(), 0.02); assert.ok(hasNews(w, 'toni'));
+    const xp = w.xp; meet('toni'); assert.equal(w.xp, xp + 300); meet('toni'); assert.equal(w.xp, xp + 300); assert.equal(sideTrackers(w).length, 0);
+    // Doppeltreffer: zwei Gegner in einem Sprung
+    const c = world([['vuln', 0, 5, 0], ['vuln', 0, 5, 0], ['bug', 8, 11]]);
+    c.side = { chain: 0 }; for (const e of c.enemies) { e.sp = 0; if (e.kind === 'vuln') e.t = 0; }
+    place(c, 0.3, 5, 3); c.P.onGround = false; run(c, input(), 0.4); assert.equal(c.side.chain, 1);
+    run(c, input(), 1); place(c, c.enemies[0].x, c.enemies[0].z, 2); c.P.onGround = false; run(c, input(), 0.4); assert.equal(c.side.chain, 1, 'einer allein zählt nicht');
+  },
+  'Phishing-Mail: warnt, stürzt sich auf Stehende, verfehlt Laufende, kehrt zurück'() {
+    const hit = move => {
+      const w = world([['phish', 0, 0, 2.3]]); w.enemies[0].throwT = 0;
+      place(w, 0, 7); run(w, input(), 0.3); assert.ok(w.events.some(e => e.type === 'warn')); assert.equal(w.P.lives, 3);
+      run(w, input({ x: move }), 1.1);
+      const e = w.enemies[0]; e.throwT = 99; w.P.inv = 9; run(w, input(), 4); assert.ok(e.y > 1.9, 'wieder oben'); near(Math.hypot(e.x, e.z), 1, 1.1, 'wieder am Platz');
+      return w.P.lives < 3;
+    };
+    assert.ok(hit(0)); assert.ok(!hit(1));
+  },
+  'Zero-Day: schießt dreimal, wechselt den Platz, ist dabei unverwundbar, schickt Kopien'() {
+    const w = createWorld(rnd, 'office', { ...freshProgress(), stage: 7 });
+    place(w, 0, 67); step(w, input()); assert.equal(w.area, 'source'); assert.equal(w.boss.kind, 'zeroday'); assert.equal(w.eshots.length, 0);
+    const b = w.boss; w.introT = 0; w.events = [];
+    const hold = sec => run(w, input(), sec, () => { w.P.inv = 9; });
+    hold(2.7); assert.equal(w.events.filter(e => e.type === 'throw').length, 3); assert.equal(b.goneT, 0);
+    hold(0.3); assert.ok(b.goneT > 0); const hp = b.hp;
+    w.shots.push({ x: b.x, y: b.y + 0.5, z: b.z, r: 0.24, h: 0.48, vx: 0, vy: 0, vz: 0, life: 0.05, t: 0 }); step(w, input()); assert.equal(b.hp, hp);
+    const from = [b.x, b.z]; hold(1); assert.equal(b.goneT, 0); assert.notDeepEqual([b.x, b.z], from); assert.ok(Math.hypot(b.x - w.P.x, b.z - w.P.z) > 5);
+    b.hp = 10; hold(3.5); assert.equal(w.enemies.filter(e => e.kind === 'copy' && e.alive).length, 2);
+    b.hp = 1; b.goneT = 0; w.shots.push({ x: b.x, y: b.y + 0.5, z: b.z, r: 0.24, h: 0.48, vx: 0, vy: 0, vz: 0, life: 0.05, t: 0 }); hold(0.5);
+    assert.ok(!b.alive); assert.equal(w.enemies.filter(e => e.alive && e.kind === 'copy').length, 0); assert.equal(w.eshots.length, 0);
+  },
+  'Neue Skills: Doppelsprung, Rücksendung, Magnet'() {
+    const top = skills => { const w = world(); w.skills = skills; let y = 0; const inp = input({ jump: true, jumpPressed: true }); run(w, inp, 1.6, () => { if (w.P.vy < 0 && w.P.y > 4) inp.jumpPressed = true; y = Math.max(y, w.P.y); }); return y; };
+    near(top({}), 4.31, 0.15, 'einfach'); near(top({ double: true }), 6.7, 0.4, 'doppelt');
+    const w = createWorld(rnd, 'office', { ...freshProgress(), stage: 8, skills: { double: true } });   // Wände bleiben dicht, auch vom Tresen aus
+    place(w, 8.3, 6.6, 1.1); const inp = input({ x: 1, jump: true, jumpPressed: true });
+    run(w, inp, 1.5, () => { if (w.P.vy < 0) inp.jumpPressed = true; assert.ok(w.P.x < 9); });
+    const r = world([['finding', 0, 0]]), e = r.enemies[0]; e.sp = 0; e.throwT = 99; r.skills = { reflect: true }; r.side = { catch: 0 }; place(r, 0, 8);
+    r.eshots.push({ kind: 'paper', from: e, x: 0, y: 1, z: 5, r: 0.24, h: 0.4, vx: 0, vy: 0, vz: 0, grav: 0, life: 3, t: 0 });
+    r.P.face = Math.PI; const x = input({ shootPressed: true }); e.hp = 9; run(r, x, 1); assert.equal(e.hp, 8); assert.equal(r.side.catch, 1);
+    const m = createWorld(rnd, 'office', { ...freshProgress(), skills: { magnet: true } }); place(m, 0, 4); run(m, input(), 1.5); assert.ok(m.collected.size >= 3);
   },
   'Rückkehr in die Lobby füllt leere Bereiche, Quest-Stand bleibt auch nach Niederlage'() {
     const w = createWorld(rnd, 'office', { ...freshProgress(), stage: 1, kills: { bug: 3 } });
@@ -281,9 +346,11 @@ const tests = {
     assert.equal(w.area, 'lobby'); assert.equal(w.kills.bug, 3); assert.equal(w.stage, 1);
   },
   'Spielstand: hin und zurück, Kaputtes und Geschummeltes wird abgefangen'() {
-    const w = createWorld(rnd, 'office', { ...freshProgress(), xp: 800, stage: 3, skills: { triple: true }, kills: { finding: 1 } });
+    const w = createWorld(rnd, 'office', { ...freshProgress(), xp: 800, stage: 3, skills: { triple: true }, kills: { finding: 1 }, side: { chain: 2 } });
     const back = readSave(saveOf(w));
-    assert.deepEqual(back, { xp: 800, stage: 3, skills: { triple: true }, kills: { finding: 1 } });
+    assert.deepEqual(back, { xp: 800, stage: 3, skills: { triple: true }, kills: { finding: 1 }, side: { chain: 2 } });
+    assert.deepEqual(readSave('{"v":1,"xp":9,"stage":5,"skills":[],"kills":{}}').side, {}, 'Spielstand von vor den Nebenquests');
+    assert.deepEqual(readSave('{"v":1,"xp":9,"stage":2,"side":{"chain":99,"file":3,"x":1}}').side, { chain: 4 });
     for (const bad of [null, '', '{', '[]', '{"v":2}', '{"v":1,"xp":-5,"stage":0}', '{"v":1,"xp":1,"stage":9}', '{"v":1,"xp":"x","stage":0}']) assert.equal(readSave(bad), null, String(bad));
     const cheat = readSave(JSON.stringify({ v: 1, xp: 300, stage: 1, skills: Object.keys(SKILLS).concat('__proto__'), kills: { bug: 99, boss: 4 } }));
     assert.equal(Object.keys(cheat.skills).length, 1); assert.deepEqual(cheat.kills, { bug: 5 });

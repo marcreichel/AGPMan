@@ -1,9 +1,9 @@
 // Darstellung, Eingabe und Ton. Die Regeln stehen in sim.js.
 import * as THREE from './vendor/three.module.js';
 import { C, canvasMat, FONT, makeCheck, makeEnemy, makeEnemyShot, makeHero, makeItem, makeNpc, mat, turn } from './models.js';
-import { furnish, makeDust, makeSky, MOODS } from './decor.js';
+import { furnish, makeDust, makeSky, MOODS, serverDown } from './decor.js';
 import { createPost, makeEnvironment } from './post.js';
-import { freshProgress, LEVELS, levelOf, newsFrom, pointsOf, readOptions, readSave, saveOf, SKILLS, tracker } from './rpg.js';
+import { freshProgress, hasNews, LEVELS, levelOf, pointsOf, readOptions, readSave, saveOf, sideTrackers, SKILLS, tracker } from './rpg.js';
 import { createWorld, enterRoom, groundBelow, learn, maxCap, maxLives, npcNear, raycast, step, STEP, T, talk } from './sim.js';
 
 await document.fonts.load('700 20px ' + FONT).catch(() => {});   // Schilder und Poster werden damit gezeichnet
@@ -194,12 +194,14 @@ function place(x, z, range, vol = 1) {
   return g;
 }
 // Schritte klingen je nach Boden anders. k: Wucht
-const FLOOR = { lobby: 'stone', office: 'carpet', archive: 'wood', arena: 'metal' }, LOOK = { cloud: 'cloud', sofa: 'carpet', rack: 'metal' };
+const FLOOR = { lobby: 'stone', office: 'carpet', archive: 'wood', arena: 'metal', server: 'metal', source: 'glass' };
+const LOOK = { cloud: 'cloud', sofa: 'carpet', rack: 'metal', rackrow: 'metal', cooling: 'metal', code: 'glass', slab: 'glass' };
 const STEPS = {
   stone: (k, r, o) => { noise(0.03, 'bandpass', 2100 * r, 1.2, 0.09 * k, 0, o); tone(170 * r, 80, 0.06, 'sine', 0.07 * k, 0, o); },
   carpet: (k, r, o) => { noise(0.08, 'lowpass', 520 * r, 0.7, 0.17 * k, 0, o); tone(110 * r, 60, 0.07, 'sine', 0.06 * k, 0, o); },
   wood: (k, r, o) => { noise(0.035, 'bandpass', 1100 * r, 1.4, 0.09 * k, 0, o); tone(210 * r, 120, 0.08, 'triangle', 0.075 * k, 0, o); },
   metal: (k, r, o) => { noise(0.04, 'bandpass', 1500 * r, 2, 0.09 * k, 0, o); tone(330 * r, 290 * r, 0.12, 'triangle', 0.025 * k, 0, o); tone(140 * r, 70, 0.07, 'sine', 0.07 * k, 0, o); },
+  glass: (k, r, o) => { tone(760 * r, 720 * r, 0.09, 'sine', 0.035 * k, 0, o); noise(0.02, 'bandpass', 3200 * r, 2, 0.08 * k, 0, o); tone(150 * r, 80, 0.06, 'sine', 0.06 * k, 0, o); },
   cloud: (k, r, o) => noise(0.16, 'lowpass', 900 * r, 0.5, 0.09 * k, 0, o),
 };
 function footstep(at, k, out = null) {
@@ -208,7 +210,10 @@ function footstep(at, k, out = null) {
 }
 const sfx = {
   land: e => footstep(e, 2.6),
-  jump: () => tone(320, 680, 0.14, 'square', 0.04),
+  jump: e => tone(e.double ? 520 : 320, e.double ? 1040 : 680, 0.14, 'square', 0.04),
+  file: () => { noise(0.12, 'highpass', 2500, 0.7, 0.06); tone(880, 1320, 0.12, 'triangle', 0.06, 0.04); }, side: () => tone(990, 1320, 0.1, 'triangle', 0.05, 0.08),
+  switch: () => { tone(90, 420, 0.7, 'sawtooth', 0.035); [660, 880, 1320].forEach((f, i) => tone(f, f, 0.14, 'triangle', 0.06, 0.35 + i * 0.09)); },
+  warp: () => { tone(1400, 90, 0.35, 'sawtooth', 0.045); noise(0.3, 'bandpass', 1800, 2, 0.08); }, warpIn: () => { tone(90, 1100, 0.22, 'sawtooth', 0.045); noise(0.15, 'bandpass', 2600, 2, 0.08); },
   stomp: () => { tone(520, 110, 0.16, 'triangle', 0.12); tone(1400, 700, 0.08, 'sine', 0.04, 0.02); },
   shoot: () => { tone(700, 1400, 0.06, 'square', 0.025); tone(1400, 1800, 0.05, 'sine', 0.02, 0.05); },
   zap: () => tone(300, 90, 0.12, 'triangle', 0.08),
@@ -235,6 +240,8 @@ const SONGS = {
   office: { id: 0, bpm: 118, key: 48, chords: [[0, 0], [7, 0], [9, 1], [5, 0]] },                 // Büro: C-Dur
   arena: { id: 1, bpm: 126, key: 45, arp16: true, chords: [[0, 1], [8, 0], [3, 0], [10, 0]] },    // Rechenzentrum: a-Moll
   archive: { id: 2, bpm: 100, key: 50, chords: [[0, 1], [5, 1], [7, 0], [0, 1]] },                // Archiv: d-Moll, schleichend
+  server: { id: 1, bpm: 126, key: 45, arp16: true, chords: [[0, 1], [8, 0], [3, 0], [10, 0]] },   // Rechenzentrum, wie die Arena
+  source: { id: 3, bpm: 134, key: 40, arp16: true, chords: [[0, 1], [0, 1], [8, 0], [10, 0]] },   // Quellcode: e-Moll
   boss: { id: 4, bpm: 148, key: 45, arp16: true, chords: [[0, 1], [1, 0], [0, 1], [10, 0]] },
   lobby: { id: 5, bpm: 56, key: 50, calm: true, chords: [[0, 0], [7, 0], [9, 1], [5, 0]] },       // Titelmusik: lange Flächen
 };
@@ -295,11 +302,12 @@ function music() {
 
 // Raumklang: Lüftung und Brummen laufen durch, dazu ab und zu ein Geräusch von einem Gerät, das dort wirklich steht.
 // Lüftung: Tiefpass in Hz und Lautstärke, Rauschen der Geräte: Mittenfrequenz und Lautstärke, Brummen: Tonhöhe und Lautstärke
-const AIR = { lobby: [380, 0.1, 900, 0.006, 100, 0.003], office: [460, 0.12, 1300, 0.014, 100, 0.004], archive: [260, 0.12, 700, 0.003, 120, 0.006], arena: [520, 0.16, 780, 0.05, 146, 0.008] };
+const AIR = { lobby: [380, 0.1, 900, 0.006, 100, 0.003], office: [460, 0.12, 1300, 0.014, 100, 0.004], archive: [260, 0.12, 700, 0.003, 120, 0.006], arena: [520, 0.16, 780, 0.05, 146, 0.008],
+  server: [620, 0.17, 640, 0.07, 100, 0.006], source: [240, 0.13, 2600, 0.008, 73, 0.014] };
 const rnd = (a, b) => a + Math.random() * (b - a), repeat = (n, f) => { for (let i = 0; i < n; i++) f(i); };
 // Bereich, Ort, Hörweite, Pause zwischen zwei Geräuschen in Sekunden, Klang
 const SPOTS = [
-  ['lobby', () => [0, 9], 8, 1, 1, (o, n) => noise(0.014, 'bandpass', n % 2 ? 3400 : 2700, 3, 0.09, 0, o)],                       // Wanduhr
+  ['lobby', () => [7.3, 9], 8, 1, 1, (o, n) => noise(0.014, 'bandpass', n % 2 ? 3400 : 2700, 3, 0.09, 0, o)],                       // Wanduhr
   ['lobby', () => [8.3, 5.2], 13, 14, 28, o => { noise(1.9, 'bandpass', 3000, 0.8, 0.05, 0, o); repeat(9, i => tone(rnd(150, 230), 330, 0.09, 'sine', 0.05, 0.5 + i * 0.16, o)); }],   // Kaffeemaschine
   ['office', () => [-13.9, 13], 24, 13, 26, o => repeat(4, i => { noise(0.3, 'bandpass', 1250, 1.5, 0.09, i * 0.62, o); tone(118, 150, 0.4, 'triangle', 0.035, i * 0.62, o); noise(0.03, 'highpass', 2500, 1, 0.05, i * 0.62 + 0.42, o); })],   // Kopierer
   ['office', () => [-10.8, -13.3], 18, 9, 20, o => repeat(4, i => tone(rnd(190, 260), rnd(430, 560), 0.1, 'sine', 0.09, i * 0.13 + Math.random() * 0.05, o))],   // Wasserspender
@@ -307,6 +315,9 @@ const SPOTS = [
   ['archive', () => [rnd(14, 38), -6], 26, 10, 22, o => { tone(rnd(85, 110), 68, 0.5, 'triangle', 0.09, 0, o); repeat(5, i => noise(0.03, 'bandpass', rnd(500, 800), 5, 0.12, i * 0.08, o)); }],   // Regal knarzt
   ['archive', () => [rnd(14, 38), 4], 24, 8, 18, o => repeat(3, i => noise(rnd(0.12, 0.25), 'highpass', 3200, 0.7, 0.04, i * 0.2, o))],   // Papier raschelt
   ['arena', () => [rnd(-1, 1) > 0 ? 14 : -14, rnd(-42, -20)], 30, 3, 8, o => { const f = rnd(1500, 2300); repeat(2, i => tone(f, f, 0.05, 'sine', 0.035, i * 0.11, o)); repeat(6, i => noise(0.012, 'bandpass', 2400, 3, 0.07, 0.3 + i * 0.045, o)); }],   // Server
+  ['server', () => [rnd(-1, 1) > 0 ? 11 : -11, rnd(41, 56)], 30, 3, 8, o => { const f = rnd(1500, 2300); repeat(2, i => tone(f, f, 0.05, 'sine', 0.03, i * 0.11, o)); repeat(6, i => noise(0.012, 'bandpass', 2400, 3, 0.07, 0.3 + i * 0.045, o)); }],   // Server
+  ['server', () => serverDown(world) ? [0, 40] : null, 60, 5, 5, o => repeat(2, i => tone(620, 540, 0.22, 'triangle', 0.028, i * 0.32, o))],   // Alarm, bis alle Server laufen
+  ['source', () => [rnd(-12, 12), rnd(68, 92)], 26, 2, 6, o => { const f = rnd(700, 1500); repeat(4, i => tone(f * [1, 1.5, 1.2, 2][i], f * [1, 1.5, 1.2, 2][i], 0.06, 'sine', 0.03, i * 0.07, o)); }],   // Code rechnet
   ['arena', () => world.boss?.alive ? [world.boss.x, world.boss.z] : null, 26, 0.06, 0.24, o => noise(rnd(0.015, 0.05), 'bandpass', rnd(900, 3200), 1.5, rnd(0.025, 0.08), 0, o)],   // das Feuer des Bosses knistert
 ].map(([area, at, range, from, to, play]) => ({ area, at, range, from, to, play, next: rnd(from, to) * 0.6, n: 0 }));
 let air = null, airNow = '';
@@ -371,7 +382,7 @@ function warn(e) {
   warnings.push({ m, e: world.enemies.find(o => o.alive && Math.hypot(o.x - e.x, o.z - e.z) < 0.01), life: T.windUp });
 }
 let warnMat = null;
-const ENEMY_COLORS = { bug: '#ef4444', vuln: '#f97316', incident: '#facc15', finding: '#94a3b8', checklist: C.green };
+const ENEMY_COLORS = { bug: '#ef4444', vuln: '#f97316', incident: '#facc15', finding: '#94a3b8', checklist: C.green, phish: '#fde68a', copy: '#7dd3fc' };
 const bits = [], pops = [];
 const bitGeo = new THREE.IcosahedronGeometry(0.09, 0);
 function burst(at, n, color, speed) {
@@ -402,19 +413,21 @@ function banner(text) {
 }
 const FX = {
   point: e => burst(e, 6, C.gold, 3), backup: e => burst(e, 12, C.indigoL, 4),
-  jump: e => burst(e, 5, C.indigoL, 2), land: e => burst(e, 6, C.indigoLL, 2.5), puff: e => burst(e, 5, C.green, 3.5),
+  jump: e => { burst(e, e.double ? 10 : 5, C.indigoL, e.double ? 3.5 : 2); if (e.double) wave(e, 1, '#a5b4fc', true); }, land: e => burst(e, 6, C.indigoLL, 2.5), puff: e => burst(e, 5, C.green, 3.5),
   hurt: e => { post.hurt = 1; impact(0.09, 0.25, 160); burst(e, 12, '#f87171', 6); },
   stomp: e => { impact(0.07, 0.12, 60); wave(e, 2.1, '#fff3d6', true); burst(e, 10, '#ffffff', 7); burst(e, 8, ENEMY_COLORS[e.kind] || '#ffffff', 5); },
   zap: e => {
-    if (e.kind !== 'paper') { impact(0.045, 0.06, 40); wave(e, 1.4, '#c9ffd9'); burst(e, 8, ENEMY_COLORS[e.kind] || '#ffffff', 6); }
+    if (e.kind !== 'paper' && e.kind !== 'exploit') { impact(0.045, 0.06, 40); wave(e, 1.4, '#c9ffd9'); burst(e, 8, ENEMY_COLORS[e.kind] || '#ffffff', 6); }
     burst(e, 8, '#ffffff', 5);
   },
   hit: e => { impact(0.05, 0.07, 40); wave(e, 1.2, '#ffffff'); burst(e, 9, '#ffffff', 6); },
   tick: e => { impact(0.035, 0.03, 25); wave(e, 1, '#8ff0b0'); burst(e, 8, C.green, 5); }, warn,
-  fizzle: e => burst(e, 5, e.kind === 'fire' ? '#f97316' : '#ffffff', 3), coffee: e => burst(e, 10, '#d97706', 4),
+  fizzle: e => burst(e, 5, { fire: '#f97316', exploit: '#e879f9' }[e.kind] || '#ffffff', 3), file: e => burst(e, 14, '#ef4444', 5),
+  switch: e => { impact(0, 0.06, 40); wave({ ...e, y: e.y - 0.6 }, 3, '#7dffb0', true); burst(e, 16, C.green, 6); },
+  warp: e => { wave(e, 2.6, '#e879f9'); burst(e, 12, '#e879f9', 6); }, warpIn: e => { wave(e, 2.6, '#7dd3fc'); burst(e, 10, '#7dd3fc', 6); }, coffee: e => burst(e, 10, '#d97706', 4),
   boom: e => { impact(0, 0.3, 120); wave({ ...e, y: e.y + 0.1 }, 5.5, '#ff8a3c', true); burst(e, 16, '#f97316', 9); },
-  bossDown: e => { impact(0.14, 0.6, 400); slowmo = 0.9; wave(e, 6, '#ffd77d'); wave({ ...e, y: 0.1 }, 9, '#ff8a3c', true); for (const c of [C.gold, '#ffffff', '#f97316']) burst(e, 18, c, 11); },
-  clear: e => { burst(e, 30, C.gold, 8); finish(); },
+  bossDown: e => { impact(0.14, 0.6, 400); slowmo = 0.9; const hot = e.kind === 'boss' ? '#ff8a3c' : '#e879f9'; wave(e, 6, '#ffd77d'); wave({ ...e, y: 0.1 }, 9, hot, true); for (const c of [C.gold, '#ffffff', hot]) burst(e, 18, c, 11); },
+  clear: e => { burst(e, 30, C.gold, 8); finish(e.stage === 8 ? 'Zero-Day gepatcht!' : 'Testat erteilt!'); },
   levelup: e => burst(e, 24, C.gold, 7), reward: e => burst(e, 14, C.green, 6),
   door: openDoors, area: e => banner(e.text), alarm: () => $('area').classList.remove('show'),
 };
@@ -499,8 +512,8 @@ function openMenu(title = 'Pause') {
   $('go').focus();
 }
 // Testat eingesammelt: kurz jubeln lassen, dann das Menü
-function finish() {
-  setTimeout(() => { if (world.done && playing) openMenu('Testat erteilt!'); }, 1200);
+function finish(title) {
+  setTimeout(() => { if (world.done && playing) openMenu(title); }, 1200);
 }
 function start(room, fresh = null) {
   enterRoom(world, room, fresh);
@@ -582,6 +595,9 @@ const ICONS = {
   espresso: 'M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 10h2a2.5 2.5 0 0 1 0 5h-2M8 5V3M12 5V3',
   triple: 'M2 8l3 3 6-6M8 14l3 3 6-6M14 20l3 3 5-6',
   stomp: 'M12 3v11M7 10l5 5 5-5M4 20h16',
+  double: 'M6 11l6-6 6 6M6 19l6-6 6 6',
+  reflect: 'M4 7h11a5 5 0 0 1 0 10H6M9 13l-4 4 4 4',
+  magnet: 'M6 4v8a6 6 0 0 0 12 0V4M6 8h4M14 8h4M10 4v8a2 2 0 0 0 4 0V4',
 };
 function openSkills() {
   setMode('skills');
@@ -784,6 +800,7 @@ function dropUnseen() {
 const tint = new THREE.Color(), eye = new THREE.Vector3(), focus = new THREE.Vector3(world.P.x, 1.5, world.P.z);
 const shot = { x: 0, y: 0, z: 0, yaw: Math.PI, pitch: 0, dist: 4, shift: 0, drop: 0 }, look0 = new THREE.Vector3();
 const flash = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.7, 1.6, 1.5) });   // Treffer: der Gegner blitzt kurz hell auf
+const BOSSES = { boss: ['Major Incident', 'Alle Systeme brennen!'], zeroday: ['Zero-Day', 'Unbekannt. Ungepatcht. Unberechenbar.'] };
 let camDist = 3.7, hud = '', cine = 1;
 // dt steht in Pausen still, real läuft weiter
 function draw(dt, mix, real) {
@@ -807,16 +824,16 @@ function draw(dt, mix, real) {
     if (e.alive) {
       v.userData.update(e, P);
       if (e.hitT > 0) {   // zuckt vom Treffer weg und federt zurück, seine wirkliche Position bleibt
-        const k = e.hitT / 0.25, push = Math.sin(k ** 2 * Math.PI) * (e.kind === 'boss' ? 0.3 : 0.45);
+        const k = e.hitT / 0.25, push = Math.sin(k ** 2 * Math.PI) * (e.boss ? 0.3 : 0.45);
         v.position.x += e.kx * push; v.position.z += e.kz * push;
       }
-      if (e.kind === 'boss') v.visible = !(e.inv > 0 && Math.sin(t * 50) > 0.4);
+      if (e.boss && e.inv > 0 && Math.sin(t * 50) > 0.4) v.visible = false; else if (e.kind === 'boss') v.visible = true;
     } else {
       const k = clamp(e.deadT / e.deadMax, 0, 1);
       v.visible = true;
       if (e.stomped) v.scale.set(1 + (1 - k) * 0.6, 0.12 + k * 0.4, 1 + (1 - k) * 0.6);
       else {   // vom Haken getroffen: fliegt im Bogen davon
-        const u = 1 - k, far = e.kind === 'boss' ? 0 : 2.6;
+        const u = 1 - k, far = e.boss || e.kind === 'copy' ? 0 : 2.6;
         v.position.x += e.kx * u * far; v.position.z += e.kz * u * far; v.position.y += Math.sin(u * Math.PI * 0.8) * far * 0.45;
         v.rotation.x = -u * (far ? 5 : 0);
         v.scale.setScalar(k * (1.6 - k * 0.6) + 0.01);
@@ -828,9 +845,9 @@ function draw(dt, mix, real) {
       v.traverse(m => { if (m.isMesh) { m.userData.own ??= m.material; m.material = lit ? flash : m.userData.own; } });
     }
   }
-  const boss = world.boss, by = boss?.alive && !boss.onGround ? groundBelow(world, boss.x, boss.y, boss.z) : null;
-  bossRing.visible = by !== null;
-  if (by !== null) bossRing.position.set(boss.x, by + 0.05, boss.z);
+  const boss = world.boss, lands = !boss?.alive || boss.area !== world.area ? null : boss.goneT > 0 ? boss.next : boss.kind === 'boss' && !boss.onGround ? [boss.x, boss.z] : null;
+  bossRing.visible = !!lands;      // wo der Major Incident landet oder der Zero-Day auftaucht
+  if (lands) { bossRing.position.set(lands[0], (groundBelow(world, lands[0], boss.y + 1, lands[1]) ?? 0) + 0.05, lands[1]); bossRing.material.color.set(boss.kind === 'boss' ? '#ef4444' : '#e879f9'); }
   for (const q of world.eshots) {
     const v = syncView(q, () => makeEnemyShot(q.kind));
     v.position.y += q.h / 2;
@@ -842,9 +859,8 @@ function draw(dt, mix, real) {
     v.userData.update(it);
     if (it.kind === 'point' && v.position.distanceToSquared(camera.position) < 9) v.visible = false;   // nicht riesig vor der Linse
   }
-  const news = newsFrom(world);
   speech = Math.max(0, speech - real);
-  for (const n of world.room.npcs || []) syncView(n, () => makeNpc(n.id)).userData.update(n, P, now, real, news === n.id, n === facing && speech > 0);
+  for (const n of world.room.npcs || []) syncView(n, () => makeNpc(n.id)).userData.update(n, P, now, real, hasNews(world, n.id), n === facing && speech > 0);
   target.visible = false;
   for (const s of world.shots) {
     const v = syncView(s, makeCheck);
@@ -897,7 +913,7 @@ function draw(dt, mix, real) {
   }
 
   // Licht des Bereichs, weich übergeblendet
-  const mood = MOODS[world.area] || MOODS.lobby, k = 1 - Math.exp(-real * 2.5);
+  const mood = MOODS[world.area === 'server' && serverDown(world) ? 'serverOff' : world.area] || MOODS.lobby, k = 1 - Math.exp(-real * 2.5);
   hemi.color.lerp(tint.set(mood[0]), k); hemi.groundColor.lerp(tint.set(mood[1]), k); hemi.intensity += (mood[2] - hemi.intensity) * k;
   sun.color.lerp(tint.set(mood[3]), k); sun.intensity += (mood[4] - sun.intensity) * k;
   fill.position.copy(camera.position); fill.target.position.copy(focus);
@@ -909,7 +925,8 @@ function draw(dt, mix, real) {
     (lamps[litArea] || []).forEach(([x, y, z], i) => pools[i].position.set(x, y - 0.5, z));
   }
   pools.forEach((p, i) => { p.color.set(mood[5]); p.intensity += ((here && spots[i] ? mood[6] * (spots.length === 1 ? 2.2 : 1) : 0) - p.intensity) * (1 - Math.exp(-real * 6)); });
-  fireLight.intensity = boss?.alive && boss.area === world.area ? 30 + Math.sin(t * 13) * 7 : 0;
+  fireLight.color.set(boss?.kind === 'zeroday' ? '#d946ef' : '#ff8a3c');
+  fireLight.intensity = boss?.alive && boss.area === world.area && !(boss.goneT > 0) ? 30 + Math.sin(t * 13) * 7 : 0;
   if (fireLight.intensity) fireLight.position.set(boss.x, boss.y + 2, boss.z);
   sky.position.copy(camera.position);
   roomView.userData.update?.(now, world);
@@ -934,7 +951,7 @@ function draw(dt, mix, real) {
     $('hint').hidden = points < 1;
     $('hint').textContent = (points === 1 ? '1 Skillpunkt' : points + ' Skillpunkte') + (touch ? ' vergeben' : ': Tab');
     $('prompt').replaceChildren(...keyed('E', 'Reden'));
-    $('quest').replaceChildren(...[quest.title, ...quest.lines].map((text, i) => {
+    $('quest').replaceChildren(...[quest, ...sideTrackers(world)].flatMap(q => [q.title, ...q.lines].map((text, i) => {
       const el = document.createElement(i ? 'div' : 'b'), goal = text.match(/^(\d+)\/(\d+) (.*)/);
       if (!goal) { el.textContent = text; return el; }
       const [, n, all, what] = goal, count = document.createElement('em');
@@ -943,7 +960,7 @@ function draw(dt, mix, real) {
       el.style.setProperty('--done', n / all);
       el.append(what, count, document.createElement('i'));
       return el;
-    }));
+    })));
     $('quest').hidden = !world.room.npcs;
   }
   $('cap').style.transform = `scaleX(${P.cap / maxCap(world)})`;
@@ -952,7 +969,11 @@ function draw(dt, mix, real) {
   $('touch').hidden = !playing;
   const fight = boss?.alive && boss.area === world.area;
   $('bossbar').hidden = !fight;
-  if (fight) $('bosshp').style.transform = `scaleX(${boss.hp / boss.maxHp})`;
+  if (fight) {
+    $('bosshp').style.transform = `scaleX(${boss.hp / boss.maxHp})`;
+    const [name, sub] = BOSSES[boss.kind];
+    if ($('bossname').textContent !== name) { $('bossname').textContent = $('introname').textContent = name; $('introsub').textContent = sub; }
+  }
   $('intro').hidden = !(world.introT > 0);
   dust.material.uniforms.t.value = now;
   renderer.info.reset();

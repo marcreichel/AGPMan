@@ -152,6 +152,11 @@ const CUTS = {
     lock: d => Math.atan2(d.x, d.y * 0.9 + d.z * 0.42) * 2.6 + 0.5,             // läuft zum Dutt
     lift: d => { const k = ramp(0.1, 0.8, d.z) * ramp(0.3, 0.7, d.y) * ramp(0.75, -0.2, d.x); return [0, k * 0.13, k * 0.06]; },
   },
+  mika: {
+    line: [0.5, 0.34, -0.2, -0.62, -0.72, -0.76], body: 0.13, groove: 0.03, sweep: -0.3,
+    lock: d => Math.atan2(d.x, d.y + 0.7) * 3.6 + 0.4,                          // Bob, fällt glatt nach unten
+    lift: d => { const k = ramp(0.2, -0.6, d.y) * ramp(0.75, 0.2, d.z); return [d.x * k * 0.12, 0, d.z * k * 0.1]; },
+  },
   toni: {
     line: [0.56, 0.6, 0.22, -0.05, -0.32, -0.4], body: 0.075, groove: 0.04,
     lock: d => Math.atan2(d.z + d.x * 0.35, d.y + 0.5) * 3 + 0.2,               // Seitenscheitel
@@ -570,7 +575,82 @@ function makeChecklist() {
   };
   return root;
 }
-const MAKERS = { bug: makeBug, vuln: makeVuln, incident: () => makeFire(1), finding: makeFinding, checklist: makeChecklist, boss: makeBoss };
+// Phishing-Mail: ein Umschlag mit Angelhaken
+function makePhish() {
+  const root = new THREE.Group(), body = group(root, 0, 0.4, 0);
+  part(body, new THREE.BoxGeometry(1, 0.64, 0.1), '#fff7e6');
+  const flap = new THREE.Shape([[-0.5, 0.32], [0.5, 0.32], [0, -0.06]].map(p => new THREE.Vector2(...p)));
+  part(body, new THREE.ExtrudeGeometry(flap, { depth: 0.03, bevelSize: 0.01, bevelThickness: 0.01, bevelSegments: 2 }), '#f0dfba', 0, 0, 0.05);
+  part(body, new THREE.CylinderGeometry(0.075, 0.075, 0.05, 20).rotateX(Math.PI / 2), '#dc2626', 0, -0.12, 0.08, 'gloss');
+  for (const s of [-1, 1]) part(body, new THREE.BoxGeometry(0.52, 0.02, 0.02), '#d8c394', s * 0.26, -0.17, 0.052).rotation.z = s * 0.62;
+  eyes(body, 0.12, 0.13, 0.2, 0.1);
+  const line = group(body, 0, -0.32, 0);
+  part(line, new THREE.CylinderGeometry(0.012, 0.012, 0.3, 6), '#cbd5e1', 0, -0.13, 0, 'metal');
+  part(line, new THREE.TorusGeometry(0.1, 0.022, 8, 20, Math.PI * 1.25).rotateZ(Math.PI * 0.95), '#cbd5e1', -0.1, -0.3, 0, 'metal');
+  part(line, new THREE.ConeGeometry(0.04, 0.1, 8), '#cbd5e1', -0.2, -0.25, 0, 'metal');
+  let tilt = 0, last = null;
+  root.userData.update = e => {
+    const dt = Math.min(0.1, e.t - (last ?? e.t)), ease = easing(dt);
+    last = e.t;
+    root.rotation.y = turn(root.rotation.y, e.dir, dt ? ease(9) : 0);
+    tilt += ((e.diveT > 0 ? 1.05 : e.windT > 0 ? -0.4 : Math.sin(e.t * 1.7) * 0.1) - tilt) * ease(e.diveT > 0 ? 20 : 8);
+    const shiver = e.windT > 0 ? Math.sin(e.t * 75) : 0;
+    body.position.set(shiver * 0.05, 0.4, 0);
+    body.rotation.set(tilt, 0, shiver * 0.07 + Math.sin(e.t * 2.3) * 0.08);
+    line.rotation.set(-tilt * 0.8, 0, Math.sin(e.t * 3.1) * 0.3);
+  };
+  return root;
+}
+
+// Zero-Day: dunkle Kugel mit einem Auge. Eine Kopie sieht fast genauso aus, nur die Iris ist blau und die Schrift fehlt.
+const shell = color => new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.BackSide });   // nur der Rand schaut heraus
+function makeZeroDay(real) {
+  const root = new THREE.Group(), body = group(root, 0, 1, 0);
+  part(body, sphere(0.95), '#1d1536', 0, 0, 0, 'gloss');
+  for (const s of [-1, 1]) {
+    const horn = group(body, s * 0.5, 0.7, 0);
+    horn.rotation.z = -s * 0.5;
+    part(horn, new THREE.CylinderGeometry(0.1, 0.2, 0.3, 16), '#3b1a6b', 0, 0.12);
+    part(horn, new THREE.ConeGeometry(0.1, 0.4, 16), '#e879f9', 0, 0.46, 0, 'glow');
+  }
+  part(body, sphere(0.42, 1.15, 0.85, 0.5), '#fdf4ff', 0, 0.16, 0.78, 'lit');
+  const eye = group(body, 0, 0.16, 0.86);
+  eye.userData.keep = true;
+  part(eye, sphere(0.19, 1, 1, 0.5), real ? '#dc2626' : '#0ea5e9', 0, 0, 0.12, 'gloss');
+  part(eye, sphere(0.1, 0.55, 1.6, 0.5), '#0a0a0a', 0, 0, 0.19);
+  part(eye, sphere(0.04), '#ffffff', -0.07, 0.08, 0.23, 'glow');
+  if (real) {
+    const label = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.28), canvasMat(384, 112, c => {
+      c.fillStyle = '#1d1536'; c.fillRect(0, 0, 384, 112);
+      c.font = '800 92px ' + FONT; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = '#f5a8ff'; c.fillText('0-DAY', 192, 60);
+    }, 1.6));
+    label.position.set(0, -0.42, 0.88); label.rotation.x = 0.44;
+    body.add(label);
+  }
+  const ring = group(body, 0, 0, 0);
+  for (let i = 0; i < 9; i++) {
+    const a = i / 9 * Math.PI * 2, q = part(ring, new THREE.OctahedronGeometry(0.09 + (i % 3) * 0.035), i % 2 ? '#e879f9' : '#7dd3fc', Math.sin(a) * 1.35, Math.sin(i * 2.4) * 0.25, Math.cos(a) * 1.35, 'glow');
+    q.rotation.set(i, i * 2, 0);
+  }
+  const ghosts = ['#22d3ee', '#ec4899'].map(c => { const m = new THREE.Mesh(sphere(1), shell(c)); body.add(m); return m; });
+  let seen = 0, last = null;
+  root.userData.update = (e, P) => {
+    const dt = Math.min(0.1, e.t - (last ?? e.t));
+    last = e.t;
+    root.visible = !(e.goneT > 0);
+    seen = root.visible ? seen + dt : 0;
+    root.rotation.y = turn(root.rotation.y, e.dir, 1 - Math.exp(-dt * 9));
+    const k = Math.min(1, seen / 0.22), out = e.kind === 'zeroday' ? Math.max(0, 1 - e.stayT / 0.2) : 0, wild = Math.max(1 - k, out);
+    const jerk = wild > 0 || Math.sin(e.t * 17) > 0.93 ? Math.sin(e.t * 131) * (0.08 + wild * 0.3) : 0;
+    body.position.x = jerk;
+    body.scale.set(k * (1 + out * 0.5) + 0.01, k * (1 - out * 0.85) + 0.01, k + 0.01);     // flackert als Streifen weg
+    ghosts.forEach((m, i) => { m.position.x = (i ? 1 : -1) * (0.05 + Math.abs(jerk) * 1.6); m.scale.setScalar(1.02 + Math.sin(e.t * 4 + i) * 0.02); });
+    ring.rotation.set(Math.sin(e.t * 0.7) * 0.25, e.t * 1.6, 0);
+    eye.position.y = 0.16 + Math.max(-0.1, Math.min(0.12, (P.y - e.y) * 0.05));
+  };
+  return root;
+}
+const MAKERS = { phish: makePhish, zeroday: () => makeZeroDay(true), copy: () => makeZeroDay(false), bug: makeBug, vuln: makeVuln, incident: () => makeFire(1), finding: makeFinding, checklist: makeChecklist, boss: makeBoss };
 export const makeEnemy = kind => bake(MAKERS[kind]());
 
 export function makeEnemyShot(kind) {
@@ -580,6 +660,12 @@ export function makeEnemyShot(kind) {
     redCross(g, 0.26, 0.022);
     redCross(g, 0.26, -0.022);
     g.userData.update = q => g.rotation.set(q.t * 7, q.t * 4, 0);
+  } else if (kind === 'exploit') {
+    part(g, sphere(0.17), '#f0abfc', 0, 0, 0, 'glow');
+    for (const [x, y, z] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+      part(g, new THREE.ConeGeometry(0.08, 0.24, 8).translate(0, 0.22, 0), '#a21caf', 0, 0, 0, 'gloss').quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(x, y, z));
+    }
+    g.userData.update = q => g.rotation.set(q.t * 5, q.t * 7, 0);
   } else {
     const f = flame(g, 0.3, 0.85);
     g.children[0].position.y = -0.3;
@@ -610,6 +696,28 @@ export function makeItem(kind) {
     part(body, new THREE.BoxGeometry(0.36, 0.22, 0.085), '#f8fafc', 0, -0.12);
     for (const y of [-0.08, -0.14]) part(body, new THREE.BoxGeometry(0.26, 0.02, 0.09), C.indigoL, 0, y);
     g.userData.update = it => { body.rotation.y = Math.sin(it.t * 1.5) * 0.9; body.position.y = 0.5 + Math.sin(it.t * 2) * 0.08; };
+  } else if (kind === 'file') {
+    // Rote Akte für Toni
+    part(body, new THREE.BoxGeometry(0.42, 0.56, 0.16), '#dc2626', 0, 0, 0, 'gloss');
+    part(body, new THREE.BoxGeometry(0.36, 0.52, 0.13), '#fafaf9', 0.045, 0, 0);
+    for (const z of [-1, 1]) part(body, new THREE.BoxGeometry(0.24, 0.16, 0.012), '#fafaf9', 0, 0.12, z * 0.083);
+    part(body, new THREE.TorusGeometry(0.05, 0.014, 8, 20).rotateY(Math.PI / 2), '#cbd5e1', -0.215, -0.14, 0, 'metal');
+    g.userData.update = it => { body.rotation.y = it.t * 1.4; body.position.y = 0.5 + Math.sin(it.t * 2.2) * 0.07; };
+  } else if (kind === 'switch') {
+    // Pult mit großem Knopf. Rot: Server steht, grün: läuft wieder
+    body.position.y = 0;
+    part(body, new THREE.CylinderGeometry(0.3, 0.42, 0.12, 28), '#2a3154', 0, 0.06, 0, 'metal');
+    part(body, new THREE.CylinderGeometry(0.16, 0.22, 0.72, 24), '#3c4672', 0, 0.46, 0, 'metal');
+    part(body, new THREE.CylinderGeometry(0.36, 0.3, 0.14, 32), '#dfe4f0', 0, 0.86, 0, 'metal');
+    const lamps = [['#ff3b3b', 0.98], ['#34e07f', 0.94]].map(([c, y]) => {
+      const l = group(body, 0, 0, 0);
+      part(l, new THREE.CylinderGeometry(0.22, 0.24, 0.12, 32), c, 0, y, 0, 'glow');
+      part(l, new THREE.TorusGeometry(0.4, 0.02, 8, 40).rotateX(Math.PI / 2), c, 0, 0.13, 0, 'glow');
+      return l;
+    });
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.24, 4.5, 20, 1, true).translate(0, 3.2, 0), new THREE.MeshBasicMaterial({ color: '#ff4a4a', transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    g.add(beam);
+    g.userData.update = it => { lamps[0].visible = beam.visible = !it.on; lamps[1].visible = it.on; beam.material.opacity = 0.16 + Math.sin(it.t * 4) * 0.07; };
   } else if (kind === 'coffee') {
     part(body, new THREE.CylinderGeometry(0.25, 0.21, 0.42, 24), '#ffffff');
     part(body, new THREE.CylinderGeometry(0.215, 0.215, 0.02, 24), '#5b3416', 0, 0.21);
@@ -642,10 +750,11 @@ export function makeItem(kind) {
   return bake(g);
 }
 
-// Kollegen in der Lobby. Kim: Hoodie und Headset, Toni: Blazer, Brille und Ordner
+// Kollegen in der Lobby. Kim: Hoodie und Headset, Toni: Blazer, Brille und Ordner, Mika: heller Pulli und Kaffeebecher
 const LOOKS = {
   kim: { top: '#0d9488', legs: '#1e3a5f', skin: '#c98d62', hair: '#3b2314' },
   toni: { top: '#9f1239', legs: '#27272a', skin: '#f2c6a0', hair: '#a8a29e' },
+  mika: { top: '#dbe2f0', legs: '#312e81', skin: '#e3ae80', hair: '#1f2540' },
 };
 const HIPS = 0.62, NPC_LEG = 0.51, NPC_FOOT = HIPS - NPC_LEG;
 export function makeNpc(id) {
@@ -675,7 +784,7 @@ export function makeNpc(id) {
   for (const s of [-1, 1]) part(head, sphere(0.062, 0.55, 1, 0.8), L.skin, s * 0.29, -0.03, -0.01);
   hair(head, 0.29, L.hair, id);
   const lids = [];
-  let folder = null;
+  let folder = null, cup = null;
   for (const s of [-1, 1]) {
     const eye = part(head, sphere(0.042, 1, 1.25, 0.5), '#1c1917', s * 0.1, 0.0, 0.275);
     eye.userData.keep = true;                                     // blinzeln einzeln
@@ -696,6 +805,12 @@ export function makeNpc(id) {
     part(head, new THREE.TorusGeometry(0.33, 0.025, 8, 24, Math.PI), '#1f2937', 0, 0.02);
     for (const s of [-1, 1]) part(head, new THREE.CylinderGeometry(0.09, 0.09, 0.07, 16).rotateZ(Math.PI / 2), '#1f2937', s * 0.31);
     part(chest, new THREE.TorusGeometry(0.17, 0.07, 8, 20).rotateX(Math.PI / 2), '#0f766e', 0, 1.37, -0.04);   // Kapuze
+  } else if (id === 'mika') {
+    part(chest, new THREE.TorusGeometry(0.15, 0.055, 10, 28).rotateX(Math.PI / 2), '#c3ccdf', 0, 1.38, 0);                  // Rollkragen
+    const mug = group(arms[1].end, 0, -0.06, 0.1);
+    part(mug, new THREE.CylinderGeometry(0.075, 0.06, 0.16, 20), '#4f46e5', 0, 0, 0, 'gloss');
+    part(mug, new THREE.CylinderGeometry(0.062, 0.062, 0.01, 20), '#5b3416', 0, 0.078, 0);
+    cup = mug;
   } else {
     for (const s of [-1, 1]) part(head, new THREE.TorusGeometry(0.075, 0.013, 8, 20), '#111111', s * 0.1, 0, 0.285);
     part(head, new THREE.BoxGeometry(0.06, 0.014, 0.014), '#111111', 0, 0.01, 0.295);
@@ -710,10 +825,10 @@ export function makeNpc(id) {
   part(mark, new THREE.CylinderGeometry(0.09, 0.05, 0.34, 14), C.gold, 0, 0.2);
   part(mark, sphere(0.065), C.gold, 0, -0.08);
   // Steht nie ganz still: Gewicht wandert von Bein zu Bein, der Kopf schaut zuerst, der Körper dreht nach.
-  // Ab und zu eine Geste: Kim winkt, greift ans Headset und wippt zur Musik, Toni winkt, schaut auf die Uhr und liest im Ordner.
+  // Ab und zu eine Geste: Kim winkt, greift ans Headset und wippt zur Musik, Toni winkt, schaut auf die Uhr und liest im Ordner, Mika trinkt Kaffee.
   let home = null, turning = false, shuffle = 0, side = 1, sideT = 3, shift = 0, gaze = 0, nod = 0, talkK = 0, blink = 2, met = false;
   let act = null, actT = 0, wait = 4;
-  const TIMES = { wave: 2.2, headset: 3.2, watch: 2.4, read: 3.6 };
+  const TIMES = { wave: 2.2, headset: 3.2, watch: 2.4, read: 3.6, sip: 2.6 };
   root.userData.update = (n, P, t, dt, news, speaking) => {
     home ??= root.rotation.y = -Math.sign(n.x) * 0.5;
     const ease = easing(dt), away = Math.hypot(P.x - n.x, P.z - n.z), near = away < 7;
@@ -729,10 +844,10 @@ export function makeNpc(id) {
     if (!near && away > 9) met = false;
     if (near && !met) { met = true; act = 'wave'; actT = 0; }
     if (act && (actT += dt) > TIMES[act]) { act = null; wait = 3 + Math.random() * 5; }
-    if (!act && !speaking && (wait -= dt) < 0) { act = news && near && away > 3 ? 'wave' : kim ? 'headset' : Math.random() < 0.5 ? 'watch' : 'read'; actT = 0; }
+    if (!act && !speaking && (wait -= dt) < 0) { act = news && near && away > 3 ? 'wave' : kim ? 'headset' : cup ? 'sip' : Math.random() < 0.5 ? 'watch' : 'read'; actT = 0; }
     if (speaking && act !== 'wave') act = null;
     const k = act ? ramp(0, 0.35, actT) * ramp(TIMES[act], TIMES[act] - 0.4, actT) : 0, g = what => act === what ? k : 0;
-    const wave = g('wave'), headset = g('headset'), watch = g('watch'), read = g('read');
+    const wave = g('wave'), headset = g('headset'), watch = g('watch'), read = g('read'), sip = g('sip');
 
     // Standbein und Spielbein, beim Drehen kleine Schritte
     if ((sideT -= dt) < 0) { side = -side; sideT = 3.5 + Math.random() * 4; }
@@ -752,7 +867,7 @@ export function makeNpc(id) {
     // Kopf
     const idle = Math.sin(t * 0.37 + n.x) * Math.sin(t * 0.23) * 0.5, busy = Math.max(watch, read);
     gaze += ((near ? Math.max(-1.1, Math.min(1.1, to)) : idle) * (1 - busy) + (read * 0.3 - watch * 0.3) - gaze) * ease(6);
-    nod += (busy * 0.42 + groove * 0.07 + talkK * Math.sin(t * 5.3) * 0.06 - nod) * ease(12);
+    nod += (busy * 0.42 - sip * 0.16 + groove * 0.07 + talkK * Math.sin(t * 5.3) * 0.06 - nod) * ease(12);
     head.rotation.set(nod, gaze - waist.rotation.y, (headset ? 0.12 * headset : 0) - wave * 0.08 + tilt * 0.6);
     blink -= dt;
     if (blink < -0.12) blink = 1.8 + Math.random() * 3.5;
@@ -763,7 +878,7 @@ export function makeNpc(id) {
     // Arme. Redet jemand, reden die Hände mit
     const say = talkK * (0.75 + 0.25 * Math.sin(t * 2.1)), poses = [
       [0.05 + breath * 0.03, 0.22 + breath * 0.04, 0.1],
-      kim ? [-0.03 - breath * 0.03, 0.18, 0.1] : [0.5 + breath * 0.02 - read * 0.05, 1.7 + breath * 0.02 + read * 0.25, 0],
+      kim ? [-0.03 - breath * 0.03, 0.18, 0.1] : cup ? [0.3 + breath * 0.02, 1.5 + breath * 0.02, -0.05] : [0.5 + breath * 0.02 - read * 0.05, 1.7 + breath * 0.02 + read * 0.25, 0],
     ];
     const reach = (i, k, a, b, out) => { poses[i] = [mix(poses[i][0], a, k), mix(poses[i][1], b, k), mix(poses[i][2], out, k)]; };
     reach(0, say, 0.35 + Math.sin(t * 3.7) * 0.15, 1.45 + Math.sin(t * 4.9) * 0.3, 0.28);
@@ -771,6 +886,8 @@ export function makeNpc(id) {
     reach(0, wave, 2.5, 2.9, 0.5 + Math.sin(t * 11) * 0.22);
     reach(0, headset, 2.15, 3.5, 0.24);
     reach(0, watch, 0.75, 1.75, -0.35);
+    reach(1, sip, 1.25, 2.55, -0.55);
+    if (cup) cup.rotation.x = 1.5 - sip * 0.75;                     // bleibt in der Hand aufrecht
     arms.forEach((a, i) => { a.pose(poses[i][0], poses[i][1]); a.top.rotation.z = (i ? 1 : -1) * poses[i][2]; });
     if (folder) { folder.position.y = 1 + read * 0.06 + breath * 0.004; folder.rotation.x = -0.2 - read * 0.45; }
 

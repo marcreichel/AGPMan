@@ -29,6 +29,9 @@ export const MOODS = {
   office: ['#e4e8ff', '#45455e', 0.75, '#ffe4c4', 1.8, '#eef1ff', 30, 0.55],
   archive: ['#ffe0b8', '#40322c', 0.6, '#ffd6a8', 1.5, '#ffb469', 42, 0.45],
   arena: ['#bcc6e8', '#2c2738', 0.6, '#cfd6ff', 1.35, '#8fa6ff', 30, 0.45],
+  server: ['#dff4ff', '#3b4658', 0.7, '#e6f4ff', 1.45, '#a8e4ff', 34, 0.5],
+  serverOff: ['#ffc9c9', '#33202c', 0.42, '#ffb3a8', 0.9, '#ff4a3d', 40, 0.3],              // bis alle Server wieder laufen
+  source: ['#c9f7de', '#221b3d', 0.5, '#c4d8ff', 1.05, '#7df0b0', 30, 0.4],
 };
 // Lampen je Bereich, höchstens vier: x, y, z
 const LAMPS = {
@@ -36,6 +39,8 @@ const LAMPS = {
   office: [[-18, 5.7, -7.2], [-18, 5.7, 6.5], [-36, 5.7, -6], [-38.5, 5.7, 5]],
   archive: [[18, 4.9, -0.6], [34, 4.9, -2.6], [18, 4.9, 10], [35, 4.9, 9.5]],
   arena: [[-8, 5.8, -23], [8, 5.8, -23], [-8, 5.8, -39], [8, 5.8, -39]],
+  server: [[-9, 5.6, 30], [9, 5.6, 30], [-11.2, 5.6, 48], [11.2, 5.6, 48]],
+  source: [[-9, 5.8, 72], [9, 5.8, 72], [-9, 5.8, 88], [9, 5.8, 88]],
 };
 
 // ---------------------------------------------------------------------------
@@ -49,6 +54,10 @@ function glossy(m, gloss) {
   return m;
 }
 const tiled = t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 16; return t; };
+// Steht als blasse Gravur im Boden des Quellcodes
+const CODE = ['async function pruefung(system) {', '  const bugs = await finde(system);', '  if (bugs.length === 0) return testat;', '  // TODO: Kommentar schreiben', '  for (const bug of bugs) {',
+  '    await behebe(bug);', '    kapazitaet -= 10;', '  }', '  while (!kaffee) warte(1);', '  if (heute === "Freitag") {', '    throw new Error("Kein Deployment");', '  }', '  return pruefung(system);', '}', '',
+  '// läuft, bitte nicht anfassen'];
 const FLOORS = {
   // Terrazzo in großen Platten mit Messingfugen
   lobby(c, rect) {
@@ -102,16 +111,42 @@ const FLOORS = {
       else for (const [a, b] of [[0.07, 0.07], [0.93, 0.07], [0.07, 0.93], [0.93, 0.93]]) { c.fillStyle = '#0a0d18'; c.beginPath(); c.arc((x + a) * PX, (y + b) * PX, 0.016 * PX, 0, 7); c.fill(); }
     }
   },
+  // Helle Lochplatten, durch die kalte Luft kommt
+  server(c, rect) {
+    for (let i = 0; i < 16; i++) {
+      const x = i % 4, y = i >> 2;
+      rect(x, y, 1, 1, '#4d5a70');
+      rect(x + 0.01, y + 0.01, 0.98, 0.98, `hsl(208, 16%, ${50 + hash(i + 2) * 7}%)`);
+      rect(x + 0.01, y + 0.01, 0.98, 0.008, 'rgba(255,255,255,0.4)');
+      if ((x + y) % 2) for (let a = 0; a < 7; a++) for (let b = 0; b < 14; b++) rect(x + 0.13 + a * 0.11, y + 0.1 + b * 0.058, 0.075, 0.022, '#1c2536');
+      else for (const [a, b] of [[0.06, 0.06], [0.94, 0.06], [0.06, 0.94], [0.94, 0.94]]) { c.fillStyle = '#39455a'; c.beginPath(); c.arc((x + a) * PX, (y + b) * PX, 0.015 * PX, 0, 7); c.fill(); }
+    }
+  },
+  // Dunkle Platten. Der Code ist nur aus der Nähe zu lesen, damit Gegner und Geschosse sich abheben
+  source(c, rect) {
+    for (let i = 0; i < 4; i++) { rect(i % 2 * 2, (i >> 1) * 2, 2, 2, '#0b1220'); rect(i % 2 * 2 + 0.01, (i >> 1) * 2 + 0.01, 1.98, 1.98, i % 3 ? '#131d31' : '#151f35'); }
+    c.save();
+    c.translate(4 * PX, 4 * PX); c.rotate(Math.PI);                        // lesbar, wenn man von der Tür kommt
+    c.font = '500 40px ui-monospace, Menlo, monospace'; c.textBaseline = 'middle'; c.fillStyle = '#20324a';
+    CODE.forEach((row, i) => c.fillText(row, 24, (i + 0.5) * PX / 4));
+    c.restore();
+  },
 };
-const SHINE = { lobby: [0.32, 0.75], office: [0.95, 0], archive: [0.42, 0.42], arena: [0.36, 0.6] };   // Rauheit, Spiegelung
+// Was am Boden selbst leuchtet: Zeichnung, Stärke
+const GLOW = {
+  arena: [(c, rect) => { rect(0, 0, 4, 4, '#000000'); rect(0, 0, 4, 0.02, '#5b7cff'); rect(0, 0, 0.02, 4, '#5b7cff'); }, 1.6],
+  server: [(c, rect) => { rect(0, 0, 4, 4, '#000000'); rect(0, 0, 4, 0.03, '#35d6ff'); rect(0, 0, 0.03, 4, '#35d6ff'); }, 1.5],
+  source: [(c, rect) => { rect(0, 0, 4, 4, '#000000'); rect(0, 0, 4, 0.02, '#3fae7c'); rect(0, 0, 0.02, 4, '#3fae7c'); }, 0.9],
+};
+const SHINE = { lobby: [0.32, 0.75], office: [0.95, 0], archive: [0.42, 0.42], arena: [0.36, 0.6], server: [0.34, 0.5], source: [0.3, 0.5] };   // Rauheit, Spiegelung
 const floorMat = kind => once('floor-' + kind, () => {
   const paint = f => canvasMat(4 * PX, 4 * PX, c => f(c, (x, y, w, h, col) => { c.fillStyle = col; c.fillRect(x * PX, y * PX, w * PX, h * PX); }));
   const m = paint(FLOORS[kind]), [rough, gloss] = SHINE[kind];
   tiled(m.map);
   m.roughness = rough; m.bumpMap = m.map; m.bumpScale = kind === 'office' ? 2.5 : 0.8;
-  if (kind === 'arena') {   // Lichtlinien in den Fugen
-    m.emissiveMap = tiled(paint((c, rect) => { rect(0, 0, 4, 4, '#000000'); rect(0, 0, 4, 0.02, '#5b7cff'); rect(0, 0, 0.02, 4, '#5b7cff'); }).map);
-    m.emissive.set('#ffffff'); m.emissiveIntensity = 1.6;
+  if (GLOW[kind]) {
+    m.emissiveMap = tiled(paint(GLOW[kind][0]).map);
+    m.emissive.set('#ffffff'); m.emissiveIntensity = GLOW[kind][1];
   }
   return gloss ? glossy(m, gloss) : m;
 });
@@ -157,6 +192,25 @@ const rackMat = once('rack', () => {
   return m;
 });
 const BINDERS = ['#4f46e5', '#b91c1c', '#15803d', '#b45309', '#0f766e', '#7c3aed', '#d6d3d1', '#1f2937'];
+
+// Leuchten im Rechenzentrum: rot, solange Server stehen, danach blau. Zeichen, die an den Wänden des Quellcodes herunterlaufen
+const statusMat = once('status', () => new THREE.MeshBasicMaterial({ color: '#ff3b30' }));
+const lamp = (parent, geo, x, y, z) => { const m = new THREE.Mesh(geo, statusMat); m.position.set(x, y, z); parent.add(m); };
+const rainMat = once('rain', () => {
+  const m = canvasMat(512, 1024, c => {
+    c.fillStyle = '#060a14'; c.fillRect(0, 0, 512, 1024);
+    c.font = '600 26px ui-monospace, Menlo, monospace'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    for (let x = 0; x < 16; x++) {
+      const head = Math.floor(hash(x) * 32), len = 9 + hash(x + 0.5) * 16, hue = hash(x + 0.2) > 0.75 ? 285 : 152;
+      for (let i = 0; i < len; i++) {
+        const y = (head - i + 64) % 32;                                    // läuft oben wieder hinein, damit es sich nahtlos wiederholt
+        c.fillStyle = i ? `hsla(${hue}, 80%, 62%, ${(1 - i / len) * 0.75})` : '#eafff4';
+        c.fillText('01{}();=<>/+*#$&'[Math.floor(hash(x * 40 + y) * 16)], x * 32 + 16, y * 32 + 16);
+      }
+    }
+  }, 0.85);
+  return tiled(m.map), m;
+});
 
 const FURNITURE = {
   desk(g, w, h, d) {
@@ -226,6 +280,61 @@ const FURNITURE = {
     m.position.set(side ? to * (w / 2 + 0.03) : 0, h / 2, side ? 0 : d / 2 + 0.03);
     m.rotation.y = side ? to * Math.PI / 2 : 0;
     g.add(m);
+  },
+  // Frei stehende Reihe, Türen auf beiden Langseiten
+  rackrow(g, w, h, d) {
+    const side = w < d, len = side ? d : w, deep = side ? w : d, n = Math.round(len / 1.17);
+    const own = group(g, 0, 0, 0);
+    own.rotation.y = side ? Math.PI / 2 : 0;
+    part(own, box(len, h, deep), '#161b30', 0, h / 2, 0, 'metal');
+    part(own, box(len + 0.04, 0.08, deep + 0.04), '#8494bf', 0, h - 0.04, 0, 'metal');
+    for (let i = 0; i <= n; i++) for (const k of [-1, 1]) part(own, cube(0.05, h - 0.1, 0.04), '#5a6694', -len / 2 + 0.03 + i * (len - 0.06) / n, h / 2, k * (deep / 2 + 0.03), 'metal');
+    for (const k of [-1, 1]) {
+      const geo = new THREE.PlaneGeometry(len - 0.1, h - 0.2), uv = geo.attributes.uv;
+      for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * n);
+      const m = new THREE.Mesh(geo, rackMat);
+      m.position.set(0, h / 2, k * (deep / 2 + 0.02));
+      m.rotation.y = k < 0 ? Math.PI : 0;
+      own.add(m);
+      lamp(own, cube(len - 0.1, 0.04, 0.03), 0, h - 0.13, k * (deep / 2 + 0.04));
+    }
+  },
+  // Klimagerät mit zwei Lüftern oben und Lamellen vorn
+  cooling(g, w, h, d) {
+    part(g, box(w, h - 0.06, d, 0.06), '#e7edf6', 0, (h - 0.06) / 2);
+    for (const k of [-1, 1]) for (let i = 0; i < 9; i++) part(g, cube(w - 0.5, 0.05, 0.05), '#8fa0bb', 0, 0.35 + i * 0.12, k * (d / 2 + 0.01));
+    for (const s of [-1, 1]) {
+      part(g, tube(0.62, 0.05), '#33405a', s * w / 4, h - 0.045, 0);
+      part(g, new THREE.TorusGeometry(0.62, 0.04, 8, 40).rotateX(Math.PI / 2), '#cfd6e6', s * w / 4, h - 0.03, 0, 'metal');
+      for (let i = 0; i < 5; i++) part(g, cube(0.5, 0.02, 0.16).translate(0.3, 0, 0), '#8494bf', s * w / 4, h - 0.02, 0, 'metal').rotation.set(0, i * 1.257, 0);
+    }
+    for (const k of [-1, 1]) lamp(g, cube(w - 0.3, 0.05, 0.03), 0, 0.18, k * (d / 2 + 0.02));
+  },
+  // Geländer der Brücke: Glas zwischen Metallpfosten
+  rail(g, w, h, d) {
+    for (let z = -d / 2 + 0.1; z <= d / 2; z += (d - 0.2) / 8) part(g, box(0.07, h, 0.07, 0.02), '#cfd6e6', 0, h / 2, z, 'metal');
+    part(g, box(0.12, 0.07, d, 0.03), '#e8dcc0', 0, h - 0.03, 0, 'gold');
+    part(g, cube(0.05, 0.04, d), '#a5b4fc', 0, 0.04, 0, 'glow');
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(d, h - 0.16).rotateY(Math.PI / 2), once('pane', () => new THREE.MeshStandardMaterial({ color: '#9fb4ff', roughness: 0.05, metalness: 0.2, transparent: true, opacity: 0.13, depthWrite: false, side: THREE.DoubleSide })));
+    pane.position.y = h / 2;
+    g.add(pane);
+  },
+  // Codeblock: dunkler Würfel mit Zeilen, oben eine helle Kante
+  code(g, w, h, d) {
+    part(g, box(w, h - 0.03, d, 0.05), '#101a30', 0, (h - 0.03) / 2, 0, 'gloss');
+    part(g, box(w + 0.04, 0.06, d + 0.04, 0.02), '#7df0b0', 0, h - 0.03, 0, 'lit');
+    for (const k of [-1, 1]) for (let r = 0; r < 5; r++) for (let x = -w / 2 + 0.2 + (r % 3) * 0.24, i = 0; x < w / 2 - 0.5 && i < 4; i++) {
+      const l = 0.18 + hash(r * 9 + i + g.position.x) * 0.5;
+      part(g, cube(Math.min(l, w / 2 - 0.12 - x), 0.07, 0.02), pick(['#7fe8b2', '#ff7ac6', '#c4a5ff', '#ffb86b', '#9fb0d8'], r * 5 + i + g.position.z), k * (x + l / 2), h - 0.32 - r * 0.2, k * (d / 2 + 0.005), 'glow');
+      x += l + 0.1;
+    }
+  },
+  // Schwebende Platte im Quellcode
+  slab(g, w, h, d) {
+    part(g, box(w, h - 0.16, d, 0.08), '#1a2444', 0, h / 2 + 0.05, 0, 'gloss');
+    part(g, box(w - 0.3, 0.05, d - 0.3), '#2c3d6e', 0, h - 0.03);
+    for (const [x, z, a, b] of [[0, 1, w, 0.05], [0, -1, w, 0.05], [1, 0, 0.05, d], [-1, 0, 0.05, d]]) part(g, cube(a, 0.05, b), '#7df0b0', x * w / 2, h - 0.12, z * d / 2, 'glow');
+    part(g, new THREE.ConeGeometry(w * 0.32, 0.5, 4).rotateX(Math.PI).rotateY(Math.PI / 4), '#101a30', 0, 0, 0, 'gloss');
   },
   sofa(g, w, h, d) {
     const cloth = '#4a42c4';
@@ -308,7 +417,7 @@ function crates(g, w, h, d, colors, tape) {
 // ---------------------------------------------------------------------------
 // Wände: jede Seite in der Farbe und Verkleidung des Raums, zu dem sie zeigt
 // ---------------------------------------------------------------------------
-const PAINT = { lobby: '#5d5686', office: '#8b93ad', archive: '#5a4538', arena: '#2a2f48' };
+const PAINT = { lobby: '#5d5686', office: '#8b93ad', archive: '#5a4538', arena: '#2a2f48', server: '#6f8199', source: '#0b1120' };
 const WINDOW = { w: 3.1, h: 2.3 };
 // Verkleidung einer Wandseite, z zeigt in den Raum, x läuft an der Wand entlang
 const CLAD = {
@@ -337,6 +446,28 @@ const CLAD = {
     part(g, cube(len, 0.09, 0.14), '#7a4f33', 0, 2.33, 0.07);
     part(g, cube(len, 0.2, 0.09), '#35211a', 0, 0.1, 0.045);
   },
+  server(g, len) {                                                         // helle Paneele, Leuchtband, Rohre
+    const n = Math.max(1, Math.round(len / 2)), w = len / n;
+    for (let i = 0; i < n; i++) {
+      const x = (i + 0.5) * w - len / 2;
+      part(g, box(w - 0.06, 1.9, 0.07, 0.03), pick(['#c9d5e6', '#bccbe0', '#d3deed'], i + len), x, 1.15, 0.035);
+      part(g, box(w - 0.06, 1.2, 0.07, 0.03), '#9fb1ca', x, 5.6, 0.035);
+    }
+    lamp(g, cube(len, 0.07, 0.05), 0, 2.2, 0.05);
+    for (const [y, c] of [[4.1, '#7e90ad'], [4.4, '#4f8fc9'], [4.64, '#7e90ad']]) part(g, new THREE.CylinderGeometry(0.1, 0.1, len, 14).rotateZ(Math.PI / 2), c, 0, y, 0.16, 'metal');
+    part(g, cube(len, 0.16, 0.09), '#2d3a52', 0, 0.08, 0.045);
+  },
+  source(g, len) {                                                         // Zeichen, die herunterlaufen
+    const geo = new THREE.PlaneGeometry(len, 6.2), uv = geo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * Math.max(1, Math.round(len / 4)), uv.getY(i) * 0.78);
+    const m = new THREE.Mesh(geo, rainMat);
+    m.position.set(0, 3.35, 0.03);
+    g.add(m);
+    const n = Math.max(1, Math.round(len / 4));
+    for (let i = 0; i <= n; i++) part(g, box(0.16, 6.5, 0.14, 0.03), '#141d35', i / n * (len - 0.16) - len / 2 + 0.08, 3.3, 0.07, 'gloss');
+    part(g, cube(len, 0.22, 0.12), '#141d35', 0, 0.11, 0.06);
+    part(g, cube(len, 0.03, 0.04), '#7df0b0', 0, 0.24, 0.1, 'glow');
+  },
   arena(g, len) {                                                          // Metallplatten mit Lichtleisten
     const n = Math.max(1, Math.round(len / 2.5)), w = len / n;
     for (let i = 0; i < n; i++) {
@@ -346,7 +477,7 @@ const CLAD = {
     }
   },
 };
-const COVE = { lobby: '#ffcf96', office: '#cfd8ff', archive: '#ff9c40', arena: '#ff4d5e' };
+const COVE = { lobby: '#ffcf96', office: '#cfd8ff', archive: '#ff9c40', arena: '#ff4d5e', server: '#bfeaff', source: '#a855f7' };
 function dressWall(s, areaAt, windows) {
   const g = new THREE.Group(), w = s.x1 - s.x0, h = s.y1 - s.y0, d = s.z1 - s.z0, long = w > d, len = long ? w : d, th = long ? d : w;
   const cx = s.x0 + w / 2, cz = s.z0 + d / 2, own = group(g, cx, 0, cz);
@@ -408,6 +539,16 @@ function dressDoor(s) {
 // Lampen, an Trägern unter dem offenen Himmel
 // ---------------------------------------------------------------------------
 const LAMP = {
+  server(g) {
+    for (const z of [-1.3, 1.3]) { part(g, box(5.4, 0.12, 0.24), '#e6eef8', 0, 0.06, z); lamp(g, cube(5.2, 0.04, 0.16), 0, -0.01, z); }
+    return [[-2.2, 1.3], [2.2, 1.3], [-2.2, -1.3], [2.2, -1.3]];
+  },
+  source(g) {                                                              // verschachtelte Rahmen, wie Klammern in Klammern
+    for (const [r, c] of [[1.9, '#7df0b0'], [1.3, '#c084fc'], [0.7, '#7dd3fc']]) for (const [x, z, a, b] of [[0, 1, 2, 0], [0, -1, 2, 0], [1, 0, 0, 2], [-1, 0, 0, 2]]) {
+      part(g, cube(a * r + 0.07, 0.06, b * r + 0.07), c, x * r, (1.9 - r) * 0.5, z * r, 'glow');
+    }
+    return [[1.9, 1.9], [-1.9, 1.9], [1.9, -1.9], [-1.9, -1.9]];
+  },
   lobby(g) {
     part(g, new THREE.TorusGeometry(2.2, 0.09, 16, 72).rotateX(Math.PI / 2), '#e8dcc0', 0, 0.06, 0, 'gold');
     part(g, new THREE.TorusGeometry(2.2, 0.07, 12, 72).rotateX(Math.PI / 2), '#ffdfb0', 0, -0.03, 0, 'glow');
@@ -515,9 +656,9 @@ const MOUNTED = {
       c.fillStyle = C.indigoD; c.textAlign = 'center'; c.textBaseline = 'middle';
       c.font = '900 62px ' + FONT; c.fillText('TESTAT', 210, 76);
       c.font = '600 23px ' + FONT; c.fillText('AGPMan', 210, 134); c.fillText('Keine offenen Feststellungen', 210, 168);
-    })), 0.04);
+    })), 0.05);
     const logo = emblem(0.17);
-    logo.position.set(0, -0.3, 0.05);
+    logo.position.set(0, -0.3, 0.06);
     g.add(logo);
     return (t, world) => { g.visible = world.stage >= 5; };
   },
@@ -526,6 +667,7 @@ const MOUNTED = {
 // ---------------------------------------------------------------------------
 // Zusammenbau. walls: [Quader, Gruppe], main.js blendet sie aus, wenn sie die Sicht verdecken.
 // ---------------------------------------------------------------------------
+export const serverDown = world => world.stage < 7 && !(world.kills.switch >= 4);
 export function furnish(room) {
   const view = new THREE.Group(), walls = [], ticks = [], still = {};
   const areaAt = (x, z) => Object.keys(room.areas).find(k => { const [a, b, c, d] = room.areas[k]; return x >= a && x <= b && z >= c && z <= d; });
@@ -534,7 +676,8 @@ export function furnish(room) {
   const paintAt = (x, z) => areaAt(x, z) || (floorAt(x, z) ? 'lobby' : undefined);
   const holds = (s, x, y, z) => x > s.x0 - 0.1 && x < s.x1 + 0.1 && z > s.z0 - 0.1 && z < s.z1 + 0.1 && y > s.y0 && y < s.y1;
   const rims = group(view, 0, 0, 0);
-  for (const s of room.solids) {
+  for (const solid of room.solids) {
+    const s = solid.kind === 'wall' ? { ...solid, y1: 7 } : solid;           // unsichtbar gehen Wände höher
     const w = s.x1 - s.x0, h = s.y1 - s.y0, d = s.z1 - s.z0, x = s.x0 + w / 2, z = s.z0 + d / 2;
     if (s.kind === 'wall' || s.kind === 'door') {
       const g = s.kind === 'door' ? dressDoor(s) : dressWall(s, paintAt, room.mounted.filter(m => m[0] === 'window' && holds(s, m[1], m[2], m[3])));
@@ -604,15 +747,22 @@ export function furnish(room) {
     tiled(m.map).repeat.set(24, 10);
     return m;
   });
-  const deep = new THREE.Mesh(new THREE.PlaneGeometry(90, 36).rotateX(-Math.PI / 2), bits);
-  deep.position.y = -7.5;
-  view.add(deep);
+  for (const [x0, x1, z0, z1] of [room.areas.office, room.areas.archive, room.areas.server, room.areas.source]) {
+    const geo = new THREE.PlaneGeometry(x1 - x0, z1 - z0).rotateX(-Math.PI / 2), uv = geo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (x1 - x0) / 90, uv.getY(i) * (z1 - z0) / 36);
+    const deep = new THREE.Mesh(geo, bits);
+    deep.position.set((x0 + x1) / 2, -7.5, (z0 + z1) / 2);
+    view.add(deep);
+  }
   view.add(makeCity());
 
   view.userData.update = (t, world) => {
     screenMat.map.offset.y = -Math.floor(t * 3) / 32;
     rackMat.map.offset.y = Math.floor(t * 3) % LEDS / LEDS;
     bits.map.offset.y = t * 0.02;
+    rainMat.map.offset.y = Math.floor(t * 14) / 32 * 0.5;
+    const off = serverDown(world);
+    statusMat.color.setRGB(...(off ? [2.2 + Math.sin(t * 5) * 0.8, 0.12, 0.08] : [0.5, 1.7, 2.2]));
     for (const tick of ticks) tick(t, world);
   };
   return { view, walls, lamps: LAMPS };
@@ -651,7 +801,7 @@ export function makeCity() {
     vertexShader: `varying vec3 vp, vn; varying float id;
       void main() {
         vec4 w = instanceMatrix * vec4(position, 1.0);
-        vp = w.xyz; vn = normal; id = fract(instanceMatrix[3].x * 0.713 + instanceMatrix[3].z * 0.291);
+        vp = w.xyz; vn = normal; id = fract(abs(instanceMatrix[3].x * 0.713 + instanceMatrix[3].z * 0.291));
         gl_Position = projectionMatrix * viewMatrix * w;
       }`,
     fragmentShader: `varying vec3 vp, vn; varying float id;
@@ -674,15 +824,17 @@ export function makeCity() {
         c = mix(vec3(0.34, 0.17, 0.26), c, smoothstep(-62.0, -12.0, vp.y) * 0.8 + 0.2);
         gl_FragColor = vec4(c, 1.0);
       }`,
-  }), 260);
+  }), 262);
   const m = new THREE.Matrix4();
   for (let i = 0, k = 0; i < 260; k++) {
     const a = hash(k) * Math.PI * 2, r = 90 + hash(k + 0.3) ** 0.8 * 230, x = Math.sin(a) * r, z = Math.cos(a) * r - 16;
-    if (Math.abs(x) < 58 && z > -66 && z < 34) continue;                    // hier stehen wir
+    if (Math.abs(x) < 58 && z > -66 && z < 130) continue;                    // hier stehen wir
     const w = 13 + hash(k + 0.5) * 17, d = 13 + hash(k + 0.6) * 17, top = -34 + hash(k + 0.7) ** 2 * (50 + r * 0.24);
     m.makeScale(w, top + 90, d).setPosition(x, -90, z);
     mesh.setMatrixAt(i++, m);
   }
+  // die beiden Türme, auf denen wir stehen. Man sieht sie von der Brücke aus
+  for (const [i, x0, x1, z0, z1] of [[260, -43, 43, -47, 15], [261, -19, 19, 23, 95]]) mesh.setMatrixAt(i, m.makeScale(x1 - x0, 81.9, z1 - z0).setPosition((x0 + x1) / 2, -90, (z0 + z1) / 2));
   mesh.frustumCulled = false;
   mesh.renderOrder = 1;
   return mesh;

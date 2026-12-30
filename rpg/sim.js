@@ -2,13 +2,13 @@
 // Portiert aus agpman.js: 1 Pixel = 4 cm, hier alles in Metern und Sekunden, y zeigt nach oben.
 // Figuren: x/y/z = Mitte der Standfläche, r = halbe Breite, h = Höhe. Feste Körper: Quader von x0..x1 usw.
 
-import { conversation, countKill, freshProgress, LAST_STAGE, levelOf, pointsOf, QUESTS, questDone, SKILLS, NPCS } from './rpg.js';
+import { conversation, countKill, countSide, freshProgress, levelOf, pointsOf, QUESTS, questDone, SIDE, SKILLS, NPCS } from './rpg.js';
 import { ROOMS } from './rooms.js';
 
 // Stellwerte. Im Browser live änderbar über die Konsole: agp.T.run = 9
 export const T = {
   run: 8.4, acc: 76, airAcc: 52, friction: 84,
-  grav: 76, maxFall: 36, jump: 25.6, shortHop: 9.2, coyote: 0.1, jumpBuffer: 0.13,
+  grav: 76, maxFall: 36, jump: 25.6, jump2: 19.2, shortHop: 9.2, coyote: 0.1, jumpBuffer: 0.13,
   bounce: 0.6, bounceHeld: 0.95,
   lives: 3, inv: 1.6, invPit: 2, knock: 10.4, knockUp: 15.2, pitY: -6,
   cap: 100, capRegen: 2.5, shotCost: 10, shotCD: 0.18, shotLife: 0.9, shotSpeed: 18.4, shotGrav: 7.2,
@@ -17,7 +17,10 @@ export const T = {
   windUp: 0.45,
   sight: 12, paperMax: 10.4, paperTime: 0.95, paperGrav: 22.4,   // Mängelzettel: Höchsttempo waagrecht, Flugzeit bis zum Ziel
   bossHp: 30, bossJump: 28.8, bossWait: 2.6, bossWaitHalf: 1.9, bossGlow: 0.6, bossCounter: 0.35, fireGrav: 36,
+  diveSight: 10, dive: 11,                                       // Phishing-Mail: Sichtweite, Tempo im Sturzflug
+  zeroHp: 26, zeroStay: 2.8, zeroStayHalf: 2.4, zeroGone: 0.9, exploit: 7.5,
   coffee: 45, coffeeWait: 7,
+  pull: 9, pullRange: 4.5,                                       // Skill Magnet
 };
 export const STEP = 1 / 120;
 const EPS = 1e-6;
@@ -28,7 +31,10 @@ const KINDS = {
   incident: { r: 0.48, h: 1.04, hp: 1, sp: 3.5, xp: 150, text: 'Gelöst!' },
   finding: { r: 0.52, h: 1.52, hp: 2, sp: 1.36, xp: 250, text: 'Behoben!' },
   checklist: { r: 0.6, h: 1.44, hp: 3, sp: 0, xp: 150, text: 'Erledigt!' },
-  boss: { r: 1.28, h: 2.4, hp: 0, sp: 2.4, xp: 2000, text: 'Major Incident besiegt!' },
+  boss: { r: 1.28, h: 2.4, hp: 0, sp: 2.4, xp: 2000, text: 'Major Incident besiegt!', boss: true },
+  phish: { r: 0.5, h: 0.72, hp: 1, sp: 0, xp: 140, text: 'Aussortiert!' },
+  zeroday: { r: 1, h: 2, hp: 0, sp: 0, xp: 2500, text: 'Zero-Day gepatcht!', boss: true },
+  copy: { r: 1, h: 2, hp: 1, sp: 0, xp: 0, text: 'Nur eine Kopie' },
 };
 
 export const maxLives = w => T.lives + (w.skills.shield ? 1 : 0);
@@ -44,6 +50,9 @@ export function enterRoom(w, name, progress = null) {
   if (progress || !w.skills) Object.assign(w, freshProgress(), progress);
   w.room = ROOMS[name]();
   w.collected = new Set();   // Compliance-Punkte gibt es je Sitzung einmal
+  // Welche Akten und Schalter genau erledigt sind, merkt sich nur die Sitzung, nach dem Laden zählen die ersten
+  const first = n => new Set(Array.from({ length: n || 0 }, (_, i) => i));
+  w.picked = first(w.side.file); w.switched = first(w.stage > 6 ? 4 : w.kills.switch);
   w.room.solids = w.room.solids.filter(s => !(s.need <= w.stage));
   reset(w);
 }
@@ -52,7 +61,7 @@ export function enterRoom(w, name, progress = null) {
 function reset(w) {
   const s = w.room.start;
   w.P = { x: s.x, y: 0, z: s.z, r: 0.42, h: 1.76, vx: 0, vy: 0, vz: 0, face: Math.PI, onGround: true, moving: false,
-          coyote: 0, jumpBuf: 0, inv: 0, lives: maxLives(w), cap: maxCap(w), combo: 0, shootCD: 0, shootT: 0,
+          coyote: 0, jumpBuf: 0, inv: 0, lives: maxLives(w), cap: maxCap(w), combo: 0, chain: 0, doubled: false, shootCD: 0, shootT: 0,
           sx: 1, sy: 1, run: 0, safe: { x: s.x, y: 0, z: s.z } };
   w.shots = [];    // Haken
   w.eshots = [];   // Mängelzettel und Feuerbälle
@@ -62,6 +71,7 @@ function reset(w) {
   w.boss = null;
   (w.room.points || []).forEach(([x, y, z], id) => { if (!w.collected.has(id)) w.items.push({ kind: 'point', id, x, y, z, h: 0.9, t: id * 0.4 }); });
   spawn(w);
+  supply(w);
   enterArea(w, areaAt(w, s.x, s.z));
 }
 
@@ -79,33 +89,56 @@ function enterArea(w, area) {
     w.eshots = [];
     spawn(w);
   }
-  const b = w.boss, fight = b?.alive && b.area === area;
+  const b = w.enemies.find(e => KINDS[e.kind].boss && e.alive && e.area === area), fight = !!b;
+  if (b) w.boss = b;             // sonst bleibt es der letzte
   w.introT = fight ? 2.6 : 0;
   if (fight) { b.jumpT = 2.2; emit(w, 'alarm', b); }
   else if (w.room.names?.[area]) emit(w, 'area', P, { text: w.room.names[area] });
 }
 
-// Füllt jeden Bereich, in dem niemand mehr lebt. Der Boss beginnt immer neu.
+function create(w, kind, area, x, y, z) {
+  const k = KINDS[kind], hp = k.hp || (kind === 'zeroday' ? T.zeroHp : T.bossHp);
+  return {
+    kind, area, x, y, z, x0: x, y0: y, z0: z, r: k.r, h: k.h, hp, maxHp: hp, vx: 0, vy: 0, vz: 0, boss: !!k.boss,
+    dir: w.rnd() * Math.PI * 2, t: w.rnd() * 6, sp: k.sp + (kind === 'vuln' ? w.rnd() * 0.5 : 0),
+    hopT: 0.6 + w.rnd(), throwT: 1.2 + w.rnd() * 1.5, windT: 0, pauseT: 0, diveT: 0, kx: 0, kz: 0, jumpT: 2.2,
+    stayT: T.zeroStay, goneT: 0, next: null,
+    hitT: 0, inv: 0, grace: 0, onGround: false, hitWall: false, alive: true, deadT: 0, stomped: false,
+  };
+}
+// Füllt jeden Bereich, in dem niemand mehr lebt. Bosse beginnen immer neu, außer ihr Testat liegt noch da.
 function spawn(w) {
-  if (!w.items.some(it => it.kind === 'testat')) w.enemies = w.enemies.filter(e => e.kind !== 'boss');
+  w.enemies = w.enemies.filter(e => !e.boss && e.kind !== 'copy');
+  w.boss = null;
   const busy = new Set(w.enemies.filter(e => e.alive).map(e => e.area));
-  if (w.items.some(it => it.kind === 'testat')) busy.add('arena');
+  for (const it of w.items) if (it.kind === 'testat') busy.add(it.area);
   for (const [kind, x, z, y = 0] of w.room.enemies) {
-    const area = areaAt(w, x, z), k = KINDS[kind], hp = k.hp || T.bossHp;
+    const area = areaAt(w, x, z);
     if (busy.has(area)) continue;
-    const e = {
-      kind, area, x, y, z, x0: x, y0: y, z0: z, r: k.r, h: k.h, hp, maxHp: hp, vx: 0, vy: 0, vz: 0,
-      dir: w.rnd() * Math.PI * 2, t: w.rnd() * 6, sp: k.sp + (kind === 'vuln' ? w.rnd() * 0.5 : 0),
-      hopT: 0.6 + w.rnd(), throwT: 1.2 + w.rnd() * 1.5, windT: 0, pauseT: 0, kx: 0, kz: 0, jumpT: 2.2,
-      hitT: 0, inv: 0, grace: 0, onGround: false, hitWall: false, alive: true, deadT: 0, stomped: false,
-    };
+    const e = create(w, kind, area, x, y, z);
     w.enemies.push(e);
-    if (kind === 'boss') w.boss = e;
+    if (e.boss) w.boss ??= e;
   }
   for (const [x, y, z] of w.room.backups || []) {
     if (!w.items.some(it => it.kind === 'backup' && it.x === x)) w.items.push({ kind: 'backup', x, y, z, h: 0.9, t: x });
   }
   w.waveT = 0;
+}
+// Akten liegen da, solange Toni sie sucht, Schalter stehen immer da
+function supply(w) {
+  const has = (kind, id) => w.items.some(it => it.kind === kind && it.id === id);
+  if (w.side.file < SIDE.file.goal) (w.room.files || []).forEach(([x, y, z], id) => { if (!w.picked.has(id) && !has('file', id)) w.items.push({ kind: 'file', id, x, y, z, h: 0.9, t: id }); });
+  (w.room.switches || []).forEach(([x, y, z], id) => { if (!has('switch', id)) w.items.push({ kind: 'switch', id, x, y, z, h: 1.4, t: id, on: w.switched.has(id) }); });
+}
+// Fortschritt melden: Handlung und Nebenquests
+function advance(w, kind) {
+  if (countKill(w, kind) && questDone(w)) emit(w, 'quest', w.P, { text: 'Alles erledigt! Zurück zu ' + NPCS[QUESTS[w.stage].npc].name });
+}
+function advanceSide(w, id) {
+  if (!countSide(w, id)) return;
+  const q = SIDE[id], n = w.side[id];
+  if (n === q.goal) emit(w, 'quest', w.P, { text: q.title + ': geschafft! Zurück zu ' + NPCS[q.npc].name });
+  else emit(w, 'side', w.P, { text: `${n}/${q.goal} ${q.unit}` });
 }
 
 function gainXp(w, n) {
@@ -138,8 +171,10 @@ export const npcNear = w => w.room.npcs?.find(n => Math.hypot(n.x - w.P.x, n.z -
 export function talk(w) {
   const n = npcNear(w);
   if (!n) return null;
-  const { lines, next } = conversation(w, n.id);
+  const { lines, next, ask, pay } = conversation(w, n.id);
   if (next !== undefined) setStage(w, next);
+  if (ask) { w.side[ask] = 0; supply(w); }
+  if (pay) { w.side[pay]++; emit(w, 'reward', w.P, { text: SIDE[pay].title + '! +' + SIDE[pay].xp }); gainXp(w, SIDE[pay].xp); }
   w.P.face = Math.atan2(n.x - w.P.x, n.z - w.P.z);
   return { ...NPCS[n.id], lines };
 }
@@ -215,19 +250,22 @@ function defeat(w) {
 }
 
 function kill(w, e, stomped) {
-  const boss = e.kind === 'boss';
+  const boss = e.boss;
   e.alive = false;
   e.deadT = e.deadMax = boss ? 1.4 : 0.45;
   e.stomped = stomped;
   let xp = KINDS[e.kind].xp;
   if (stomped && !boss) xp *= w.P.combo;
   emit(w, boss ? 'bossDown' : stomped ? 'stomp' : 'zap', e,
-    { kind: e.kind, text: KINDS[e.kind].text + ' +' + xp + (stomped && !boss && w.P.combo > 1 ? '  ×' + w.P.combo : '') });
+    { kind: e.kind, text: KINDS[e.kind].text + (xp ? ' +' + xp : '') + (stomped && !boss && w.P.combo > 1 ? '  ×' + w.P.combo : '') });
   gainXp(w, xp);
-  if (countKill(w, e.kind) && questDone(w)) emit(w, 'quest', w.P, { text: 'Alles erledigt! Zurück zu ' + NPCS[QUESTS[w.stage].npc].name });
+  advance(w, e.kind);
+  if (stomped && ++w.P.chain > 1) advanceSide(w, 'chain');
   if (boss) {
     w.eshots = [];
-    w.items.push({ kind: 'testat', x: w.room.goal[0], y: 0, z: w.room.goal[1], h: 2.4, t: 0 });
+    dropCopies(w);
+    const [x, z] = w.room.goal[e.area];
+    w.items.push({ kind: 'testat', area: e.area, stage: e.kind === 'zeroday' ? 8 : 5, x, y: 0, z, h: 2.4, t: 0 });
   }
 }
 
@@ -246,6 +284,7 @@ function damage(w, e, n, stomped, from) {
     e.inv = T.bossGlow;
     e.jumpT = Math.min(e.jumpT, T.bossCounter);
   }
+  if (e.kind === 'zeroday' && stomped) { e.inv = T.bossGlow; e.stayT = Math.min(e.stayT, 0.12); }   // weicht sofort aus
 }
 
 // Nächster Gegner im Kegel um dir, den AGPMan auch sehen kann
@@ -253,7 +292,7 @@ function findTarget(w, from, dir, taken) {
   const fx = Math.sin(dir), fz = Math.cos(dir);
   let best = null, score = Infinity;
   for (const e of w.enemies) {
-    if (!e.alive || taken.includes(e)) continue;
+    if (!e.alive || e.goneT > 0 || taken.includes(e)) continue;
     const d = { x: e.x - from.x, y: e.y + e.h / 2 - from.y, z: e.z - from.z };
     const flat = Math.hypot(d.x, d.z), dist = Math.hypot(flat, d.y);
     if (dist > T.aimRange || dist < EPS) continue;
@@ -308,7 +347,8 @@ function updatePlayer(w, inp, dt) {
     if (rate) { P.vx += dx * k; P.vz += dz * k; }
   }
 
-  if (inp.jumpPressed) { P.jumpBuf = T.jumpBuffer; inp.jumpPressed = false; }
+  const pressed = inp.jumpPressed;
+  if (pressed) { P.jumpBuf = T.jumpBuffer; inp.jumpPressed = false; }
   P.jumpBuf -= dt;
   P.coyote = P.onGround ? T.coyote : P.coyote - dt;
   if (P.jumpBuf > 0 && P.coyote > 0) {
@@ -316,6 +356,14 @@ function updatePlayer(w, inp, dt) {
     P.jumpBuf = 0; P.coyote = 0;
     P.sx = 0.75; P.sy = 1.3;
     emit(w, 'jump', { x: P.x, y: P.y, z: P.z, h: 0 });
+  } else if (pressed && w.skills.double && !P.doubled && !P.onGround) {
+    // Doppelsprung, aber nicht, wenn AGPMan ohnehin gleich landet: dann springt er vom Boden ab
+    const floor = P.vy < 0 ? groundBelow(w, P.x, P.y, P.z) : null;
+    if (floor === null || P.y - floor > -P.vy * T.jumpBuffer) {
+      P.vy = T.jump2; P.jumpBuf = 0; P.doubled = true; P.launched = false;
+      P.sx = 0.8; P.sy = 1.2;
+      emit(w, 'jump', { x: P.x, y: P.y, z: P.z, h: 0 }, { double: true });
+    }
   }
   if (P.vy <= 0) P.launched = false;
   if (!inp.jump && !P.launched && P.vy > T.shortHop) P.vy = T.shortHop;   // kurzer Tipp = kleiner Sprung
@@ -338,8 +386,9 @@ function updatePlayer(w, inp, dt) {
   P.prevY = P.y;
   move(w, P, P.vx * dt + mx, P.vy * dt, P.vz * dt + mz);
   if (P.onGround) {
+    P.doubled = false;
     if (!wasGround) {
-      P.combo = 0;
+      P.combo = 0; P.chain = 0;
       if (fall < -12) { P.sx = 1.3; P.sy = 0.72; emit(w, 'land', { x: P.x, y: P.y, z: P.z, h: 0 }); }
     }
     // Wiedereinstieg nach der Grube: letzte Stelle mit rundherum einem Meter Boden
@@ -357,7 +406,7 @@ function updatePlayer(w, inp, dt) {
   if (P.y < T.pitY) {
     P.lives--;
     if (P.lives <= 0) { defeat(w); return; }
-    Object.assign(P, P.safe, { vx: 0, vy: 0, vz: 0, inv: T.invPit, pit: true, combo: 0 });
+    Object.assign(P, P.safe, { vx: 0, vy: 0, vz: 0, inv: T.invPit, pit: true, combo: 0, chain: 0 });
     P.y += 1.6;
     emit(w, 'hurt', P, { text: 'Datenverlust!' });
   }
@@ -385,16 +434,25 @@ function updateShots(w, dt) {
     s.life -= dt;
     let hit = w.room.solids.some(b => overlap(s, b));
     if (!hit) {
-      const e = w.enemies.find(o => o.alive && touch(s, o));
+      const e = w.enemies.find(o => o.alive && !(o.goneT > 0) && touch(s, o));
       if (e) {
         hit = true;
         if (!s.struck?.includes(e)) { s.struck?.push(e); damage(w, e, 1, false, s); }
       }
     }
     if (!hit) {
-      // Mängelzettel lassen sich abfangen, Feuerbälle nicht
-      const q = w.eshots.find(o => o.kind === 'paper' && !o.dead && touch(s, o));
-      if (q) { q.dead = hit = true; gainXp(w, 10); emit(w, 'zap', q, { kind: 'paper', text: '+10' }); }
+      // Mängelzettel und Exploits lassen sich abfangen, Feuerbälle nicht
+      const q = w.eshots.find(o => o.kind !== 'fire' && !o.dead && touch(s, o));
+      if (q) {
+        q.dead = hit = true;
+        gainXp(w, 10);
+        emit(w, 'zap', q, { kind: q.kind, text: '+10' });
+        advanceSide(w, 'catch');
+        if (w.skills.reflect && q.from?.alive) {
+          const e = q.from, d = [e.x - q.x, e.y + e.h / 2 - q.y, e.z - q.z], l = Math.hypot(...d) || 1, [vx, vy, vz] = d.map(c => c / l * T.shotSpeed);
+          w.shots.push({ x: q.x, y: q.y, z: q.z, r: 0.24, h: 0.48, vx, vy, vz, life: 1.4, t: 0, struck: [], target: e });
+        }
+      }
     }
     if (hit || s.life <= 0) { s.dead = true; emit(w, 'puff', s); }
   }
@@ -449,6 +507,66 @@ const BRAINS = {
     if (e.pauseT > 0 || e.windT > 0) walk(w, e, 0, dt); else patrol(w, e, e.sp, dt);
   },
   checklist() {},
+  // Kreist über ihrem Platz, zittert kurz und stürzt sich dann dorthin, wo AGPMan gerade steht
+  phish(w, e, dt, dist, toP) {
+    if (e.diveT > 0) {
+      e.diveT -= dt;
+      e.x += e.vx * dt; e.y += e.vy * dt; e.z += e.vz * dt;
+      if (e.y < 0.2 || w.room.solids.some(s => overlap(e, s))) e.diveT = 0;
+      return;
+    }
+    const P = w.P, d = { x: P.x - e.x, y: P.y + 0.5 - e.y, z: P.z - e.z }, l = Math.hypot(d.x, d.y, d.z) || 1;
+    if (e.windT > 0) {
+      e.dir = toP;
+      if (dist === Infinity) e.windT = 0;
+      else if ((e.windT -= dt) <= 0) {
+        e.vx = d.x / l * T.dive; e.vy = d.y / l * T.dive; e.vz = d.z / l * T.dive;
+        e.diveT = Math.min(1.1, l / T.dive + 0.25);
+        emit(w, 'throw', e);
+      }
+      return;
+    }
+    const hx = e.x0 + Math.sin(e.t * 0.7) * 1.4 - e.x, hy = e.y0 + Math.sin(e.t * 2.1) * 0.2 - e.y, hz = e.z0 + Math.cos(e.t * 0.9) * 1.4 - e.z;
+    const far = Math.hypot(hx, hy, hz), k = far > 4.5 * dt ? 4.5 * dt / far : 1;
+    e.x += hx * k; e.y += hy * k; e.z += hz * k;
+    e.dir = dist < T.diveSight ? toP : Math.atan2(hx, hz);
+    if (dist < T.diveSight && far < 0.8 && (e.throwT -= dt) <= 0) {
+      const free = raycast(w.room.solids, e, { x: d.x / l, y: d.y / l, z: d.z / l }, l) >= l - EPS;
+      e.throwT = free ? 1.4 + w.rnd() * 1.2 : 0.4;
+      if (free) { e.windT = T.windUp; emit(w, 'warn', e); }
+    }
+  },
+  zeroday(w, e, dt, dist, toP) {
+    const half = e.hp <= e.maxHp / 2, stay = half ? T.zeroStayHalf : T.zeroStay, was = e.stayT;
+    e.y = e.y0 + 0.35 + Math.sin(e.t * 2.3) * 0.25;
+    e.dir = toP;                                             // auch im Vorspann, sonst sieht man nur seinen Rücken
+    if (w.introT > 0 || dist === Infinity) return;
+    if (e.goneT > 0) {
+      if ((e.goneT -= dt) > 0) return;
+      [e.x0, e.z0, e.y0] = e.next;
+      e.x = e.x0; e.z = e.z0; e.y = e.y0 + 0.35; e.goneT = 0; e.stayT = stay;
+      if (half) for (const [x, z, y] of farSpots(w, e).slice(0, 2)) w.enemies.push(create(w, 'copy', e.area, x, y, z));
+      emit(w, 'warpIn', e);
+      return;
+    }
+    e.stayT -= dt;
+    // drei Schüsse je Aufenthalt, ab halber Energie gefächert
+    if ([0.7, 1.4, 2.1].some(s => stay - was < s && stay - e.stayT >= s)) {
+      const y = e.y + 0.9, dy = w.P.y + 0.8 - y, l = Math.hypot(dist, dy) || 1, v = T.exploit;
+      for (const s of half ? [-0.25, 0, 0.25] : [0]) {
+        w.eshots.push({ kind: 'exploit', from: e, x: e.x + Math.sin(toP + s) * 0.9, y, z: e.z + Math.cos(toP + s) * 0.9, r: 0.24, h: 0.48,
+                        vx: Math.sin(toP + s) * v * dist / l, vy: v * dy / l, vz: Math.cos(toP + s) * v * dist / l, grav: 0, life: 3.4, t: 0 });
+      }
+      emit(w, 'throw', e);
+    }
+    if (e.stayT <= 0) {
+      e.goneT = T.zeroGone;
+      e.next = farSpots(w, e)[0];
+      dropCopies(w);
+      emit(w, 'warp', e);
+    }
+  },
+  copy(w, e, dt, dist, toP) { e.y = e.y0 + 0.35 + Math.sin(e.t * 2.3) * 0.25; if (dist < Infinity) e.dir = toP; },
   boss(w, e, dt, dist, toP) {
     const active = w.introT <= 0 && dist < Infinity, half = e.hp <= e.maxHp / 2, wasGround = e.onGround;
     if (active) {
@@ -469,10 +587,19 @@ const BRAINS = {
   },
 };
 
+// Freie Plätze für Zero-Day und Kopien in zufälliger Reihenfolge, nicht direkt neben AGPMan
+function farSpots(w, e) {
+  const free = w.room.spots.filter(([x, z]) => Math.hypot(x - w.P.x, z - w.P.z) > 5 && Math.hypot(x - e.x, z - e.z) > 2);
+  return free.map(s => [w.rnd(), s]).sort((a, b) => a[0] - b[0]).map(([, s]) => s);
+}
+function dropCopies(w) {
+  for (const e of w.enemies) if (e.kind === 'copy' && e.alive) { e.alive = false; e.deadT = e.deadMax = 0.3; }
+}
+
 // Im Bogen auf Brusthöhe von AGPMan gezielt, dort wo er beim Wurf steht
 function throwPaper(w, e, dist) {
   const y = e.y + e.h - 0.4, v = Math.min(dist / T.paperTime, T.paperMax), t = Math.max(0.3, dist / (v || 1));
-  w.eshots.push({ kind: 'paper', x: e.x, y, z: e.z, r: 0.24, h: 0.4, vx: Math.sin(e.dir) * v, vz: Math.cos(e.dir) * v,
+  w.eshots.push({ kind: 'paper', from: e, x: e.x, y, z: e.z, r: 0.24, h: 0.4, vx: Math.sin(e.dir) * v, vz: Math.cos(e.dir) * v,
                   vy: Math.min(16, (w.P.y + 0.7 - y) / t + T.paperGrav * t / 2), grav: T.paperGrav, life: 3, t: 0 });
   emit(w, 'throw', e);
 }
@@ -491,11 +618,12 @@ function updateEnemies(w, dt) {
     BRAINS[e.kind](w, e, dt, e.area === w.area ? Math.hypot(P.x - e.x, P.z - e.z) : Infinity, Math.atan2(P.x - e.x, P.z - e.z));
     const [x0, x1, z0, z1] = w.room.areas[e.area], x = clamp(e.x, x0 + e.r, x1 - e.r), z = clamp(e.z, z0 + e.r, z1 - e.r);
     if (x !== e.x || z !== e.z) { e.x = x; e.z = z; e.hitWall = true; }
-    if (!e.alive || e.grace > 0 || !touch(P, e)) continue;
-    if (falling && e.inv <= 0 && P.prevY >= e.y + e.h * (e.kind === 'boss' ? 0.6 : 0.4)) {
-      damage(w, e, (e.kind === 'boss' ? 2 : 1) * (w.skills.stomp ? 2 : 1), true, P);
+    if (!e.alive || e.grace > 0 || e.goneT > 0 || !touch(P, e)) continue;
+    if (falling && e.inv <= 0 && P.prevY >= e.y + e.h * (e.boss ? 0.6 : 0.4)) {
+      damage(w, e, (e.boss ? 2 : 1) * (w.skills.stomp ? 2 : 1), true, P);
       e.grace = 0.15;   // überlebt er den Tritt, stecken die Füße noch kurz in ihm
       P.launched = e.kind === 'boss';
+      P.doubled = false;
       P.vy = T.jump * (w.jumpHeld || P.launched ? T.bounceHeld : T.bounce);
       P.sx = 0.8; P.sy = 1.2;
     } else {
@@ -529,6 +657,10 @@ function updateItems(w, dt) {
   const P = w.P;
   for (const it of w.items) {
     it.t += dt;
+    if (w.skills.magnet && (it.kind === 'point' || (it.kind === 'coffee' && P.cap < maxCap(w)))) {
+      const d = [P.x - it.x, P.y + 0.5 - it.y, P.z - it.z], l = Math.hypot(...d);
+      if (l < T.pullRange && l > 0.1) { const k = Math.min(1, T.pull * dt / l); it.x += d[0] * k; it.y += d[1] * k; it.z += d[2] * k; }
+    }
     if (Math.abs(it.x - P.x) > 0.95 || Math.abs(it.z - P.z) > 0.95 || P.y > it.y + it.h || P.y + P.h < it.y) continue;
     if (it.kind === 'point') {
       it.taken = true;
@@ -544,7 +676,23 @@ function updateItems(w, dt) {
       it.taken = true;
       P.cap = Math.min(maxCap(w), P.cap + T.coffee);
       emit(w, 'coffee', it, { text: 'Kaffee! +Kapazität' });
-    } else if (it.t > 1.4) { it.taken = w.done = true; setStage(w, LAST_STAGE); emit(w, 'clear', it); }   // Testat: erst wenn der Boss verpufft ist
+    } else if (it.kind === 'file') {
+      it.taken = true;
+      w.picked.add(it.id);
+      emit(w, 'file', it);
+      advanceSide(w, 'file');
+    } else if (it.kind === 'switch') {
+      if (it.on || w.stage !== 6) continue;
+      it.on = true;
+      w.switched.add(it.id);
+      emit(w, 'switch', it, { text: 'Server läuft wieder! +60' });
+      gainXp(w, 60);
+      advance(w, 'switch');
+    } else if (it.t > 1.4) {   // Testat: erst wenn der Boss verpufft ist
+      it.taken = w.done = true;
+      if (it.stage > w.stage) setStage(w, it.stage);   // eine Revanche dreht die Handlung nicht zurück
+      emit(w, 'clear', it, { stage: it.stage });
+    }
   }
   w.items = w.items.filter(it => !it.taken);
   // In jedem Bereich steht höchstens ein Kaffee

@@ -1,15 +1,16 @@
-# AGPMan RPG: Entwurf für den ersten spielbaren Abschnitt
+# AGPMan RPG: Entwurf
 
-Stand: 29.12.2026. Ein 3D-Rollenspiel mit den Mechaniken des Browser-Spiels, gebaut mit
-[Three.js](https://threejs.org) und im Browser spielbar. Der erste Abschnitt spielt nur im Büro und ist von Anfang bis Ende spielbar.
+Stand: 30.12.2026. Ein 3D-Rollenspiel mit den Mechaniken des Browser-Spiels, gebaut mit
+[Three.js](https://threejs.org) und im Browser spielbar. Zwei Kapitel sind von
+Anfang bis Ende spielbar: das Büro bis zum Testat, danach Rechenzentrum und Quellcode.
 
 ## Entschieden
 
 | Thema | Entscheidung |
 |---|---|
-| Umfang | Büro, alle 5 Gegnertypen, ein Boss (Major Incident), XP und Quests |
+| Umfang | Kapitel 1: Büro, 5 Gegnertypen, Major Incident. Kapitel 2: Rechenzentrum, Quellcode, Phishing-Mail, Zero-Day. Dazu 3 Nebenquests |
 | Kamera | Third-Person, frei drehbar, hinter AGPMan |
-| Welt | Lobby als sicherer Treffpunkt, Großraumbüro, Archiv, Boss-Arena. Von Hand entworfen |
+| Welt | Lobby als sicherer Treffpunkt, Großraumbüro, Archiv, Arena, Rechenzentrum, Quellcode. Von Hand entworfen |
 | Angriffe | Nur Draufspringen und Haken werfen, wie im Original |
 | Zielen | Haken fliegt in Blickrichtung von AGPMan und biegt zum nächsten Gegner im Kegel davor ab |
 | Niederlage | Zurück in die Lobby mit vollen Schilden. XP, Level und Quests bleiben, Gegner kommen zurück |
@@ -24,19 +25,36 @@ Stand: 29.12.2026. Ein 3D-Rollenspiel mit den Mechaniken des Browser-Spiels, geb
 | Ausgabe | Webseite, später neben dem Original auf GitHub Pages unter `/rpg/` |
 | Repo | Branch `3d-rpg`, Ordner `rpg/` |
 
-Nicht in diesem Abschnitt: die drei anderen Kulissen, Zero-Day und Der Prüfer, Inventar,
-Nebenquests, Englisch.
+Noch nicht drin: der Prüfungsraum mit dem Boss "Der Prüfer", Inventar, Englisch.
 
 ## Ablauf
 
-1. **Lobby.** Kim aus der Entwicklung und Toni aus der Internen Revision, keine Gegner. Kim vergibt
+1. **Lobby.** Kim aus der Entwicklung, Toni aus der Internen Revision und Mika aus der IT-Sicherheit, keine Gegner. Kim vergibt
    Quest 1, Toni Quest 2. Wer etwas zu sagen hat, trägt ein Ausrufezeichen.
 2. **Quest 1, "Bugfix-Freitag".** Im Großraumbüro 5 Software-Bugs beheben und 3 Schwachstellen
    patchen. Die Tür links öffnet sich beim Annehmen.
 3. **Quest 2, "Offene Punkte".** Im Archiv 3 Checklisten abhaken und 2 Revisionsfeststellungen
    beheben. IT-Incidents laufen dort herum. Tür rechts, öffnet sich beim Annehmen.
 4. **Boss: Major Incident.** Tür geradeaus, offen nach der Abgabe von Quest 2. Danach erscheint das
-   Testat. Einsammeln beendet den Abschnitt, man kann aber weiterspielen.
+   Testat. Einsammeln beendet Kapitel 1.
+5. **Quest 3, "Neustart".** Mika steht an der Kaffeebar. Im Rechenzentrum 4 Server neu starten (rote
+   Knöpfe, einfach berühren) und 4 Phishing-Mails aussortieren. Die Tür hinter dem Startpunkt öffnet sich
+   beim Annehmen, dahinter führt eine Glasbrücke hinüber. Laufen alle Server, wechselt das rote Notlicht
+   zu kühlem Blau.
+6. **Boss: Zero-Day.** Im Quellcode hinter dem Rechenzentrum, offen nach der Abgabe von Quest 3. Sein
+   Testat beendet Kapitel 2, danach kann man weiterspielen und beide Bosse wiederholen.
+
+Alte Spielstände laufen weiter. Wer das Testat schon hat, geht zu Mika.
+
+### Nebenquests
+
+Freiwillig, je 300 XP. Sie laufen neben der Handlung und stehen mit im Aufgabenfeld.
+
+| Quest | Von | Ab | Aufgabe |
+|---|---|---|---|
+| Zwei auf einen Streich | Kim | Abgabe von Quest 1 | 3-mal zwei Gegner in einem Sprung treffen, ohne zu landen |
+| Verlorene Akten | Toni | Annahme von Quest 2 | 6 rote Akten finden: 2 im Großraumbüro, 3 im Archiv, 1 in der Lobby |
+| Annahme verweigert | Mika | Annahme von Quest 2 | 5 Geschosse mit dem Haken abfangen |
 
 Wer die Lobby betritt, bekommt volle Schilde und volle Kapazität. Leer geräumte Bereiche füllen sich
 dann wieder, der Boss beginnt von vorn. Gegner verlassen ihren Bereich nicht.
@@ -94,9 +112,10 @@ Neu für 3D:
 | Schwachstelle | 1 | 120 | Schwebt in Wellen um einen Punkt, 2,4 m Ausschlag |
 | IT-Incident | 1 | 150 | Verfolgt ab 12 m Abstand mit 3,5 m/s, hüpft alle 0,9 bis 1,5 s |
 | Revisionsfeststellung | 2 | 250 | Geht mit 1,4 m/s, wirft ab 12 m alle 2,3 bis 3,5 s einen Mängelzettel |
+| Phishing-Mail | 1 | 140 | Kreist in der Luft, zittert ab 10 m Abstand 0,45 s und stürzt sich mit 11 m/s dorthin, wo AGPMan gerade steht |
 | Checkliste | 3 | 150, dazu 25 je abgehaktem Punkt | Steht im Weg, seitliche Berührung kostet einen Schild |
 
-Wie im Original fängt ein Haken Mängelzettel ab (10 XP), Feuerbälle nicht. Mängelzettel zielen auf
+Wie im Original fängt ein Haken Mängelzettel ab (10 XP), Exploits des Zero-Day auch, Feuerbälle nicht. Mängelzettel zielen auf
 die Stelle, an der AGPMan beim Wurf steht. Wer sich bewegt, wird selten getroffen. Mehrere Gegner
 hintereinander ohne Bodenkontakt zu erwischen, vervielfacht die XP.
 
@@ -119,6 +138,19 @@ braucht 36 s, gewinnt aber nur 51-mal. Wer nur auf ihm herumhüpft, verliert imm
 Mit allen fünf Skills, je 100 Kämpfe: Werfen gewinnt immer und braucht 43 s, Draufspringen gewinnt
 72-mal und braucht 19 s.
 
+### Zero-Day
+
+- 26 Lebenspunkte. Er schwebt, bleibt 2,8 s an einem von mehreren Plätzen und schießt dabei dreimal einen
+  Exploit mit 7,5 m/s auf AGPMan. Dann verschwindet er 0,9 s. Ein Ring am Boden zeigt, wo er wieder auftaucht.
+- Ab halber Energie bleibt er nur 2,4 s, schießt je drei Exploits im Fächer und bringt zwei Kopien mit.
+  Der echte hat eine rote Iris und "0-DAY" auf dem Bauch, die Kopien eine blaue. Kopien geben keine XP.
+- Nach einem Tritt verschwindet er sofort.
+- Der Sieg gibt 2500 XP.
+
+Simulierte Kämpfe mit einfachen Bots, je 25: Werfen mit den fünf ersten Skills gewinnt 10-mal, zusätzlich mit
+"Rücksendung" 24-mal. Draufspringen mit "Rücksendung" gewinnt 7-mal. Die meisten Niederlagen kommen von
+Exploits, denen die Bots schlecht ausweichen.
+
 ### Gegenstände
 
 Compliance-Punkt gibt 10 XP und lässt sich je Sitzung einmal einsammeln. Kaffee gibt 45 Kapazität.
@@ -133,16 +165,18 @@ der Lobby kommen Backups zurück.
 | Großraumbüro | Teppichfliesen, Schreibtische, Aktenschränke, Kartons, Fenster zur Skyline | Büro |
 | Archiv | Parkett, Regale voller Ordner, Archivkartons, warmes Licht | Archiv |
 | Arena | Doppelboden, Server-Racks mit blinkenden LEDs, Feuerschein | Boss, danach Rechenzentrum |
+| Rechenzentrum | Lochplatten, helle Paneele, Server-Reihen, Klimageräte, erst Notlicht, dann blau | Rechenzentrum |
+| Quellcode | Dunkle Platten mit blass eingraviertem Programmtext, Zeichen laufen die Wände herunter, Codeblöcke | Quellcode, beim Zero-Day Boss |
 
 Plattformen sind Wolken, schließlich ist das die Cloud. Nach dem Sieg hängt das Testat neben der
 Kaffeebar, wie Kim es verspricht.
 
 ### Level und Skills
 
-XP gesamt für Level 2 bis 6: 300, 700, 1200, 1800, 2500. Jede Quest gibt 300 XP, dazu 25 je
+XP gesamt für Level 2 bis 9: 300, 700, 1200, 1800, 2500, 4500, 6500, 9000. Quest 1 und 2 geben je 300 XP, Quest 3 gibt 400, dazu 25 je
 abgehaktem Punkt einer Checkliste. Die Quest-Gegner allein bringen 2780 XP, ohne Combos und ohne
 IT-Incidents. Damit ist man vor dem Boss auf Level 6.
-Jeder Aufstieg füllt Schilde und Kapazität auf und gibt einen Punkt, bei Level 6 sind damit alle fünf Skills gelernt.
+Jeder Aufstieg füllt Schilde und Kapazität auf und gibt einen Punkt, bei Level 9 sind damit alle acht Skills gelernt.
 
 | Skill | Wirkung |
 |---|---|
@@ -151,6 +185,9 @@ Jeder Aufstieg füllt Schilde und Kapazität auf und gibt einen Punkt, bei Level
 | Espresso | Kapazität lädt doppelt so schnell |
 | Dreifach-Haken | 3 Haken pro Wurf, 12° gefächert, gleiche Kosten. Jeder Wurf verletzt denselben Gegner nur einmal |
 | Schwerer Tritt | Draufspringen macht doppelten Schaden |
+| Doppelsprung | In der Luft noch einmal springen, mit 19,2 m/s |
+| Rücksendung | Abgefangene Geschosse fliegen zurück und verletzen den Absender |
+| Magnet | Punkte und Kaffee fliegen aus 4,5 m Entfernung herbei |
 
 ## Annahmen
 
@@ -158,7 +195,7 @@ Darüber haben wir nicht gesprochen, ich habe das Einfachste gewählt:
 
 - Ein Speicherstand im Browser, automatisch bei jeder Änderung von XP, Skills oder Quests. Nach dem
   Laden beginnt man in der Lobby.
-- Die vier Bereiche liegen in einer einzigen Karte mit Türen, also ohne Ladezeiten.
+- Die sechs Bereiche liegen in einer einzigen Karte mit Türen, also ohne Ladezeiten.
 - XP ersetzen die Punkte, es gibt keinen Rekord.
 - Die Ostereier aus dem Browser-Spiel bleiben erst einmal weg.
 
@@ -172,7 +209,8 @@ Darüber haben wir nicht gesprochen, ich habe das Einfachste gewählt:
 4. **Büro einrichten**: Möbel, Böden, Licht, Compliance-Punkte, Backups und die Musik. Fertig zum
    Ausprobieren.
 5. **Touch-Steuerung** für Handys, quer und hochkant. Fertig zum Ausprobieren.
-6. **Einmal komplett durchspielen** und veröffentlichen.
+6. **Kapitel 2**: Rechenzentrum, Quellcode, Zero-Day, Nebenquests, drei Skills. Fertig zum Ausprobieren.
+7. **Einmal komplett durchspielen** und veröffentlichen.
 
 ## Aussehen
 
@@ -180,13 +218,13 @@ Ein Büro bei Abendlicht, Figuren wie aus lackiertem Vinyl. Keine schwarzen Umri
 
 - Oberflächen heißen in `models.js` `satin`, `matt`, `silk`, `gloss`, `metal`, `gold`, `lit` und `glow`. Kanten sind rund, `box()` in `decor.js` macht das.
 - Jeder Bereich hat eigenes Licht (`MOODS`), eigene Lampen (`LAMPS`) und eine eigene Wandverkleidung (`CLAD`).
-- Böden in Lobby, Archiv und Arena spiegeln. Auf Handys sind Spiegelung und Kontaktschatten aus.
+- Böden spiegeln überall außer im Großraumbüro. Auf Handys sind Spiegelung und Kontaktschatten aus.
 - Wird das Spiel langsamer als 50 Bilder je Sekunde, senkt `pace()` in `main.js` erst die Auflösung und schaltet dann die Spiegelung ab. Läuft es wieder flüssig, geht es stufenweise zurück.
 - Treffer: Die Zeit hält 0,04 bis 0,14 Sekunden an, der Gegner blitzt auf und wird weggestoßen, eine Stoßwelle läuft los, die Kamera ruckt, Gamepad und Android-Handy vibrieren. Alles in `impact()` und `FX` in `main.js`.
 - Feststellungen holen 0,45 Sekunden sichtbar aus (`T.windUp`), mit rotem Ausrufezeichen und Ton, erst dann fliegt der Zettel. Incidents und Boss ducken sich vor dem Sprung.
 - Feststellungen gehen mit demselben Schrittmodell wie AGPMan, lesen dabei auf dem Klemmbrett und schauen auf, wenn er näher kommt. Der erste Treffer schlägt ihnen den Hut vom Kopf.
-- Kim und Toni verlagern ihr Gewicht, blinzeln, schauen erst mit dem Kopf und drehen dann den Körper. Sie winken zur Begrüßung, bewegen beim Reden Mund und Hände und machen ab und zu etwas Eigenes (Headset, Armbanduhr, Ordner). Alles in `makeNpc()`.
-- Schritte klingen je nach Boden: Stein in der Lobby, Teppich im Büro, Holz im Archiv, Metall in der Arena (`STEPS` in `main.js`). Das Modell meldet jeden Fußaufsatz über `userData.onStep`, so passen Bild und Ton zusammen.
+- Kim, Toni und Mika verlagern ihr Gewicht, blinzeln, schauen erst mit dem Kopf und drehen dann den Körper. Sie winken zur Begrüßung, bewegen beim Reden Mund und Hände und machen ab und zu etwas Eigenes (Headset, Armbanduhr, Ordner, Kaffee). Alles in `makeNpc()`.
+- Schritte klingen je nach Boden: Stein in der Lobby, Teppich im Büro, Holz im Archiv, Metall in Arena und Rechenzentrum, Glas im Quellcode (`STEPS` in `main.js`). Das Modell meldet jeden Fußaufsatz über `userData.onStep`, so passen Bild und Ton zusammen.
 - Raumklang (`AIR` und `SPOTS` in `main.js`): Lüftung und Brummen je Bereich, dazu Geräusche von Geräten, die dort wirklich stehen, mit Richtung und Entfernung: Wanduhr, Kaffeemaschine, Kopierer, Wasserspender, Telefon, Regale, Server, das Feuer des Bosses. Alles liegt leiser als die Musik.
 - Einstellungen im Menü: Musik, Geräusche, Kameratempo, Wackeln, Kamera umkehren, Vibration. Sie gelten sofort und liegen im Browser unter `agpman_rpg_options`, getrennt vom Spielstand, ein neues Spiel löscht sie also nicht. Wer im System weniger Bewegung einstellt, beginnt mit Wackeln auf 0.
 - Schrift: Bricolage Grotesque, auch auf Schildern und Postern. Gold ist für Wichtiges reserviert: Hauptknopf, Fortschritt, Skillpunkte.
@@ -194,7 +232,7 @@ Ein Büro bei Abendlicht, Figuren wie aus lackiertem Vinyl. Keine schwarzen Umri
 
 ## Dateien
 
-- `sim.js`: Physik, Kampf, Gegner, Boss. Kennt Three.js nicht.
+- `sim.js`: Physik, Kampf, Gegner, Bosse. Kennt Three.js nicht.
 - `rpg.js`: Level, Skills, Quests, alle Gespräche, Spielstand.
 - `rooms.js`: Räume, Gegner, Türen, Möbel und Wandschmuck als Koordinaten.
 - `decor.js`: Möbel, Böden, Wände, Lampen, Stadt und Lichtstimmung.
